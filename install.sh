@@ -303,7 +303,7 @@ if [[ -f "$SEEDED_MARKER" ]]; then
     if [[ -n "$seeded_src" && -d "$seeded_src" ]]; then
         diff_excludes=(--exclude='.backup-desktop-hud-*' --exclude='.seeded-from-system'
                        --exclude='.qmlls.ini' --exclude='shell.json' --exclude='__pycache__'
-                       --exclude='shigurepls.webp' --exclude='konatapls.gif')
+                       --exclude='shigurepls.webp' --exclude='konatapls.gif' --exclude='snowflake.png')
         for f in "$REPO_DIR"/modules/background/*.qml "$REPO_DIR"/scripts/*.py; do
             diff_excludes+=(--exclude="$(basename "$f")")
         done
@@ -359,7 +359,7 @@ MANIFEST="$BACKUP_DIR/manifest.txt"
     if [[ -f "$MANIFEST" ]]; then cat "$MANIFEST"; fi
     for f in "$REPO_DIR"/modules/background/*.qml; do printf 'modules/background/%s\n' "$(basename "$f")"; done
     for f in "$REPO_DIR"/scripts/*.py; do printf 'scripts/%s\n' "$(basename "$f")"; done
-    printf 'assets/shigurepls.webp\nassets/konatapls.gif\n'
+    printf 'assets/shigurepls.webp\nassets/konatapls.gif\nassets/snowflake.png\n'
 } | sort -u > "$MANIFEST.new"
 mv -f -- "$MANIFEST.new" "$MANIFEST"
 
@@ -371,7 +371,7 @@ mkdir -p "$QS_DIR/modules/background" "$QS_DIR/scripts" "$QS_DIR/assets"
 cp -f "$REPO_DIR"/modules/background/*.qml "$QS_DIR/modules/background/"
 cp -f "$REPO_DIR"/scripts/*.py "$QS_DIR/scripts/"
 chmod +x "$QS_DIR"/scripts/*.py
-cp -f "$REPO_DIR"/assets/shigurepls.webp "$REPO_DIR"/assets/konatapls.gif "$QS_DIR/assets/"
+cp -f "$REPO_DIR"/assets/shigurepls.webp "$REPO_DIR"/assets/konatapls.gif "$REPO_DIR"/assets/snowflake.png "$QS_DIR/assets/"
 ok "Overlay files installed into $QS_DIR"
 
 # Widgets that older versions installed and this one no longer ships.

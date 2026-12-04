@@ -156,6 +156,7 @@ remove_hud_files() {
         DesktopLyrics \
         DesktopNowPlaying \
         DesktopSectionHeader \
+        DesktopSnow \
         DesktopSystem \
         DesktopTodo \
         DesktopWeather \
@@ -178,7 +179,8 @@ remove_hud_files() {
 
     rm -f -- \
         "$QS_DIR/assets/shigurepls.webp" \
-        "$QS_DIR/assets/konatapls.gif" || rc=1
+        "$QS_DIR/assets/konatapls.gif" \
+        "$QS_DIR/assets/snowflake.png" || rc=1
 
     # install.sh records every file it installs. Removing exactly those keeps
     # uninstall correct when the repo gains files between versions. Entries are

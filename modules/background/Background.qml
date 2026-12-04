@@ -6,6 +6,7 @@ import Quickshell.Wayland
 import Caelestia.Config
 import qs.components
 import qs.components.containers
+import qs.components.controls
 import qs.services
 
 Variants {
@@ -90,6 +91,13 @@ Variants {
             screen: win.screen
             wallpaperPath: Wallpapers.current
             previewing: Wallpapers.showPreview
+        }
+
+        // Falling snow: above the wallpaper and the depth cutout, below the widgets
+        DesktopSnow {
+            id: snow
+
+            anchors.fill: parent
         }
 
         // Layout metrics. Widgets keep the same visible distance (`margin`) from
@@ -306,6 +314,25 @@ Variants {
                 absX: clockLoader.x
                 absY: clockLoader.y
             }
+        }
+
+        // Snow on/off, top-right corner. Caelestia's own IconButton, so the icon is
+        // centred the way Material Symbols need and it matches the shell's toggles.
+        IconButton {
+            anchors.right: parent.right
+            anchors.rightMargin: hud.rightMargin
+            y: hud.topY
+
+            type: IconButton.Tonal
+            isRound: true
+            // The state lives in DesktopSnow (shared by all monitors), not in the button.
+            isToggle: false
+            internalChecked: snow.snowing
+            inactiveColour: Qt.alpha(Colours.palette.m3secondaryContainer, hovered ? 0.85 : 0.55)
+            icon: "ac_unit"
+            label.fill: snow.snowing ? 1 : 0
+
+            onClicked: snow.toggle()
         }
 
         GitlabActivity {
