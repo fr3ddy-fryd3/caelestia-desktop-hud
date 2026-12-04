@@ -5,7 +5,13 @@ import os
 import shutil
 import time
 
-CACHE = "/tmp/caelestia_sys_prev.json"
+# Previous sample (for CPU / network deltas). Kept in the per-user runtime dir:
+# a fixed name in the shared /tmp collides between users and can be pre-created
+# (or symlinked) by someone else.
+CACHE = os.path.join(
+    os.environ.get("XDG_RUNTIME_DIR") or os.path.expanduser("~/.cache"),
+    "caelestia-desktop-hud-sys.json",
+)
 
 
 def read_cpu():
@@ -84,9 +90,9 @@ def read_uptime():
 def fmt_rate(bps):
     mbs = bps / (1024.0 * 1024.0)
     if mbs >= 0.1:
-        return f"{mbs:.1f} Mo/s"
+        return f"{mbs:.1f} MB/s"
     kbs = bps / 1024.0
-    return f"{kbs:.0f} Ko/s"
+    return f"{kbs:.0f} KB/s"
 
 
 def main():
@@ -114,8 +120,14 @@ def main():
         rx_rate = max(0.0, (rx - prev.get("rx", rx)) / dt)
         tx_rate = max(0.0, (tx - prev.get("tx", tx)) / dt)
 
-    with open(CACHE, "w") as f:
-        json.dump({"t": now, "c_tot": c_tot, "c_idle": c_idle, "rx": rx, "tx": tx}, f)
+    try:
+        os.makedirs(os.path.dirname(CACHE), exist_ok=True)
+        tmp = f"{CACHE}.{os.getpid()}.tmp"
+        with open(tmp, "w") as f:
+            json.dump({"t": now, "c_tot": c_tot, "c_idle": c_idle, "rx": rx, "tx": tx}, f)
+        os.replace(tmp, CACHE)
+    except OSError:
+        pass
 
     ram_pct, ram_used, ram_tot = read_ram()
     disk_pct = read_disk()
@@ -124,7 +136,7 @@ def main():
     print(json.dumps({
         "cpu": round(cpu_pct),
         "ram_pct": round(ram_pct, 1),
-        "ram_text": f"{ram_used:.1f} / {ram_tot:.0f} Go",
+        "ram_text": f"{ram_used:.1f} / {ram_tot:.0f} GB",
         "disk": round(disk_pct),
         "temp": round(temp),
         "down": fmt_rate(rx_rate),

@@ -13,8 +13,8 @@ Item {
     width: 235
     implicitHeight: col.implicitHeight
 
-    // Contournement du signal C++ : lyricsChanged() est émis AVANT m_hasLyrics = true,
-    // donc un binding direct sur Lyrics.hasLyrics reste bloqué à false.
+    // Workaround for the C++ service: lyricsChanged() is emitted BEFORE m_hasLyrics
+    // is set to true, so a plain binding on Lyrics.hasLyrics can get stuck at false.
     property bool lyricsReady: Lyrics.hasLyrics || Lyrics.lyrics.length > 0
 
     function syncLyrics(): void {
@@ -25,16 +25,15 @@ Item {
             root.lastTrackKey = key;
             root.hasSyncedTrack = true;
             root.lastLyricsRequestAt = 0;
+            root.lyricsRetries = 0;
         }
 
         if (!p) {
             if (trackChanged)
                 Lyrics.clearTrack();
-        } else if (trackChanged || (
-            !Lyrics.hasLyrics
-            && !Lyrics.loading
-            && Date.now() - root.lastLyricsRequestAt >= 30000
-        )) {
+        } else if (trackChanged || root.retryDue()) {
+            if (!trackChanged)
+                root.lyricsRetries++;
             root.lastLyricsRequestAt = Date.now();
             Lyrics.setTrack(p.trackArtist, p.trackTitle, p.trackAlbum, p.length);
         }
@@ -46,7 +45,7 @@ Item {
     Connections {
         target: Lyrics
         function onHasLyricsChanged(): void {
-            root.lyricsReady = Lyrics.hasLyrics;
+            root.lyricsReady = Lyrics.hasLyrics || Lyrics.lyrics.length > 0;
         }
         function onLyricsChanged(): void {
             root.lyricsReady = Lyrics.hasLyrics || Lyrics.lyrics.length > 0;
@@ -64,6 +63,19 @@ Item {
         function onTrackArtistChanged(): void { root.syncLyrics(); }
     }
 
+    // Tracks without lyrics (instrumentals, obscure releases) are retried a few
+    // times, not every 30 s forever.
+    readonly property int maxLyricsRetries: 3
+    property int lyricsRetries: 0
+
+    function retryDue(): bool {
+        return Players.active !== null
+            && !Lyrics.hasLyrics
+            && !Lyrics.loading
+            && root.lyricsRetries < root.maxLyricsRetries
+            && Date.now() - root.lastLyricsRequestAt >= 30000;
+    }
+
     property int activeIdx: 0
     property string lastTrackKey: ""
     property double lastLyricsRequestAt: 0
@@ -77,9 +89,7 @@ Item {
         onTriggered: {
             const p = Players.active;
             const key = p ? `${p.trackTitle ?? ""}|${p.trackArtist ?? ""}` : "";
-            const retryDue = p && !Lyrics.hasLyrics && !Lyrics.loading
-                && Date.now() - root.lastLyricsRequestAt >= 30000;
-            if (key !== root.lastTrackKey || retryDue)
+            if (key !== root.lastTrackKey || root.retryDue())
                 root.syncLyrics();
             root.lyricsReady = Lyrics.hasLyrics || Lyrics.lyrics.length > 0;
             root.activeIdx = Lyrics.indexForTime(p?.position ?? 0);

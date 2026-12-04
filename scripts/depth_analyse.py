@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-depth_analyse.py — Analyse le canal alpha d'un PNG détouré par rembg.
-Calcule la boîte englobante et le point le plus haut du sujet pour positionner l'horloge.
+depth_analyse.py — Analyse the alpha channel of a PNG cutout produced by rembg.
+Computes the subject's bounding box and topmost point to position the clock.
 """
 import sys
 import json
@@ -35,7 +35,7 @@ def analyze_cutout(image_path: str, output_path: str):
                 img = img.convert("RGBA")
 
             alpha = np.array(img.split()[-1])
-            mask = alpha > 80  # seuil pour capturer les sujets semi-transparents
+            mask = alpha > 80  # threshold that still catches semi-transparent subjects
 
             count = int(np.count_nonzero(mask))
 
@@ -53,7 +53,7 @@ def analyze_cutout(image_path: str, output_path: str):
             norm_h = float(subject_h / h)
             norm_w = float(subject_w / w)
 
-            # Centre horizontal de la partie haute du sujet (30% supérieur de la tête)
+            # Horizontal centre of the upper part of the subject (top 30%, i.e. the head)
             top_region_h = max(5, int(subject_h * 0.30))
             top_mask = mask[min_y: min_y + top_region_h, :]
             _, top_xs = np.where(top_mask)
@@ -150,7 +150,7 @@ def find_smart_placement(mask: np.ndarray, w: int, h: int, norm_top_x: float, no
 
 def write_json(path: str, data: dict):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp_path = path + ".tmp"
+    tmp_path = f"{path}.{os.getpid()}.tmp"
     with open(tmp_path, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
     os.replace(tmp_path, path)

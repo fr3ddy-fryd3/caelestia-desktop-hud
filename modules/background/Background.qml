@@ -4,7 +4,6 @@ import QtQuick
 import Quickshell
 import Quickshell.Wayland
 import Caelestia.Config
-import Caelestia.Services
 import qs.components
 import qs.components.containers
 import qs.services
@@ -20,7 +19,7 @@ Variants {
         screen: modelData
         name: "background"
         WlrLayershell.exclusionMode: ExclusionMode.Ignore
-        WlrLayershell.layer: WlrLayer.Bottom
+        WlrLayershell.layer: contentItem.Config.background.wallpaperEnabled ? WlrLayer.Background : WlrLayer.Bottom
         color: contentItem.Config.background.wallpaperEnabled ? "black" : "transparent"
         surfaceFormat.opaque: false
 
@@ -57,7 +56,7 @@ Variants {
                 wallpaper: wallpaper
             }
 
-            // Dégradé contraste gauche (520px)
+            // Left contrast gradient (520px)
             Rectangle {
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
@@ -70,7 +69,7 @@ Variants {
                 }
             }
 
-            // Dégradé contraste droite (640px)
+            // Right contrast gradient (640px)
             Rectangle {
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
@@ -90,22 +89,61 @@ Variants {
             anchors.fill: parent
             screen: win.screen
             wallpaperPath: Wallpapers.current
+            previewing: Wallpapers.showPreview
         }
 
-        // Colonne gauche (x=110)
+        // Layout metrics. Widgets keep the same visible distance (`margin`) from
+        // Caelestia's frame on every side: on the left that is the bar (its real,
+        // current width, taken from the bar itself), elsewhere the border.
+        // Spacing between stacked widgets scales with the screen height
+        // (reference 1080), so the layout fits 16:9 and 16:10 alike.
+        Item {
+            id: hud
+
+            anchors.fill: parent
+
+            // On an empty workspace Caelestia's drawers window takes all input in
+            // a band along the frame (as wide as the largest panel dragThreshold)
+            // for its drag-to-open gestures. Widgets inside that band are drawn but
+            // never get clicks, so the margin always clears it.
+            readonly property int preferredMargin: 50
+            readonly property int dragBand: {
+                let band = 0;
+                for (const panel of ["dashboard", "launcher", "session", "sidebar"])
+                    if (Config[panel].enabled)
+                        band = Math.max(band, Config[panel].dragThreshold);
+                return band;
+            }
+            readonly property int margin: Math.max(preferredMargin, dragBand + 6)
+            readonly property var bar: ShellState.componentsFor(win.modelData)?.bar ?? null
+            readonly property int barWidth: bar ? bar.implicitWidth : Tokens.sizes.bar.innerWidth + 2 * Tokens.padding.small
+            readonly property int border: Config.border.thickness
+
+            readonly property int leftX: barWidth + margin
+            readonly property int rightMargin: border + margin
+            readonly property int topY: border + margin
+            readonly property int bottomMargin: border + margin
+
+            readonly property real vs: height > 0 ? height / 1080 : 1
+            readonly property int gap: Math.round(48 * vs)
+        }
+
+        // Left column: weather and to-do stacked from the top, player pinned to the bottom
         DesktopWeather {
-            x: 110
-            y: 70
+            id: weather
+            x: hud.leftX
+            y: hud.topY
         }
 
         DesktopTodo {
-            x: 110
-            y: 330
+            x: hud.leftX
+            anchors.top: weather.bottom
+            anchors.topMargin: hud.gap
         }
 
         DesktopLyrics {
             id: desktopLyrics
-            x: 110
+            x: hud.leftX
             anchors.bottom: nowPlaying.top
             anchors.bottomMargin: 12
             visible: desktopLyrics.lyricsReady && nowPlaying.showLyrics
@@ -129,7 +167,7 @@ Variants {
             height: 108
             anchors.right: nowPlaying.right
             y: nowPlaying.y + nowPlaying.headerDividerY - height
-            visible: nowPlaying.hasPlayer && nowPlaying.trackTitle !== "Aucune lecture"
+            visible: nowPlaying.hasTrack
             playing: visible && nowPlaying.isPlaying
             asynchronous: true
             source: mascots[mascotIdx]
@@ -151,21 +189,18 @@ Variants {
 
         DesktopNowPlaying {
             id: nowPlaying
-            x: 110
-            y: 860
+            x: hud.leftX
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: hud.bottomMargin
         }
 
-        // Colonne droite (bord droit à 50px)
-        DesktopAgenda {
-            anchors.right: parent.right
-            anchors.rightMargin: 50
-            y: 70
-        }
-
+        // Right column, pinned to the bottom like Now Playing: GitLab activity at
+        // the bottom, system monitor above it
         DesktopSystem {
             anchors.right: parent.right
-            anchors.rightMargin: 50
-            y: 330
+            anchors.rightMargin: hud.rightMargin
+            anchors.bottom: gitlab.top
+            anchors.bottomMargin: Math.round(56 * hud.vs)
         }
 
         Loader {
@@ -273,12 +308,12 @@ Variants {
             }
         }
 
-        GithubActivity {
-            id: githubActivity
-
+        GitlabActivity {
+            id: gitlab
             anchors.right: parent.right
-            anchors.rightMargin: 50
-            y: 640
+            anchors.rightMargin: hud.rightMargin
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: hud.bottomMargin
         }
     }
 }

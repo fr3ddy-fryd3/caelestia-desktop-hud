@@ -22,24 +22,34 @@ Item {
     readonly property bool hasPlayer: player !== null
     readonly property bool isPlaying: player?.isPlaying ?? false
 
-    readonly property string trackTitle: {
-        if (!hasPlayer) return "Aucune lecture";
+    readonly property bool hasTrack: {
+        if (!hasPlayer) return false;
         const t = (player.trackTitle ?? "").trim();
-        return (t && !/^[0.]+$/.test(t)) ? t : "Aucune lecture";
+        return t !== "" && !/^[0.]+$/.test(t);
     }
+    readonly property string trackTitle: hasTrack ? player.trackTitle.trim() : "Nothing playing"
     readonly property string trackArtist: {
-        if (!hasPlayer) return "En attente";
+        if (!hasPlayer) return "Waiting for a player";
         const artist = (player.trackArtist ?? "").trim();
         const album = (player.trackAlbum ?? "").trim();
         if (artist && album) return `${artist} · ${album}`;
         if (artist || album) return artist || album;
-        return trackTitle === "Aucune lecture" ? "En attente" : "Inconnu";
+        return hasTrack ? "Unknown artist" : "Waiting for a player";
     }
-    readonly property string trackKey: trackTitle !== "Aucune lecture" ? `${trackTitle}|${trackArtist}` : ""
+    readonly property string trackKey: hasTrack ? `${trackTitle}|${trackArtist}` : ""
     readonly property string artUrl: Players.getArtUrl(player)
+    readonly property bool canSeek: hasPlayer && (player.canSeek ?? false) && (player.positionSupported ?? false) && player.length > 0
+    // While the progress bar is pressed/dragged this holds the preview position (0..1), else -1.
+    property real seekPreview: -1
     readonly property real progress: {
+        if (seekPreview >= 0) return seekPreview;
         if (!hasPlayer || !player.length) return 0.0;
         return Math.max(0.0, Math.min(1.0, (player.position % player.length) / player.length));
+    }
+
+    function seekTo(ratio: real): void {
+        if (!root.canSeek) return;
+        root.player.position = Math.max(0, Math.min(1, ratio)) * root.player.length;
     }
 
     ServiceRef {
@@ -70,7 +80,7 @@ Item {
         DesktopSectionHeader {
             id: sectionHeader
             Layout.fillWidth: true
-            title: "EN LECTURE"
+            title: "NOW PLAYING"
         }
 
         RowLayout {
@@ -130,30 +140,61 @@ Item {
                     Behavior on color { CAnim {} }
                 }
 
-                // Barre de progression
+                // Progress bar: click or drag to seek
                 Rectangle {
+                    id: progressTrack
                     Layout.fillWidth: true
                     Layout.topMargin: 2
-                    height: 4
-                    radius: 2
+                    height: seekArea.containsMouse || seekArea.pressed ? 6 : 4
+                    radius: height / 2
                     color: Qt.rgba(Colours.palette.m3onSurface.r, Colours.palette.m3onSurface.g, Colours.palette.m3onSurface.b, 0.18)
+                    Behavior on height { NumberAnimation { duration: 120 } }
 
                     Rectangle {
                         width: parent.width * root.progress
                         height: parent.height
-                        radius: 2
+                        radius: parent.radius
                         color: Colours.palette.m3primary
                         Behavior on color { CAnim {} }
-                        Behavior on width { NumberAnimation { duration: 250 } }
+                        Behavior on width {
+                            enabled: root.seekPreview < 0
+                            NumberAnimation { duration: 250 }
+                        }
+                    }
+
+                    MouseArea {
+                        id: seekArea
+                        // Taller than the 4px bar so it is easy to hit.
+                        anchors.fill: parent
+                        anchors.topMargin: -8
+                        anchors.bottomMargin: -8
+                        enabled: root.canSeek
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        preventStealing: true
+
+                        function ratioAt(x: real): real {
+                            return Math.max(0, Math.min(1, x / progressTrack.width));
+                        }
+
+                        onPressed: mouse => root.seekPreview = ratioAt(mouse.x)
+                        onPositionChanged: mouse => {
+                            if (pressed) root.seekPreview = ratioAt(mouse.x);
+                        }
+                        onReleased: mouse => {
+                            root.seekTo(ratioAt(mouse.x));
+                            root.seekPreview = -1;
+                        }
+                        onCanceled: root.seekPreview = -1
                     }
                 }
 
-                // Contrôles play/pause/précédent/suivant + paroles
+                // Previous / play-pause / next controls + lyrics toggle
                 Row {
                     Layout.topMargin: 4
                     spacing: 14
 
-                    // Précédent
+                    // Previous
                     MouseArea {
                         width: 24; height: 24
                         cursorShape: Qt.PointingHandCursor
@@ -185,7 +226,7 @@ Item {
                         }
                     }
 
-                    // Suivant
+                    // Next
                     MouseArea {
                         width: 24; height: 24
                         cursorShape: Qt.PointingHandCursor
@@ -201,7 +242,7 @@ Item {
                         }
                     }
 
-                    // Paroles on/off
+                    // Lyrics on/off
                     MouseArea {
                         width: 24; height: 24
                         cursorShape: Qt.PointingHandCursor
@@ -218,7 +259,7 @@ Item {
                 }
             }
 
-            // Bongo Cat — visible et animé uniquement quand de la musique joue
+            // Bongo Cat: only visible and animated while music is playing
             AnimatedImage {
                 id: bongocat
                 Layout.preferredWidth: 74

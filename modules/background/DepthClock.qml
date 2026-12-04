@@ -13,24 +13,37 @@ Item {
 
     required property ShellScreen screen
     required property string wallpaperPath
+    // True while the wallpaper picker shows a preview: cached cutouts are still
+    // used, but no new (expensive) cutout is generated for a previewed image.
+    property bool previewing: false
 
-    // Config loaded from shell.json
+    // Config loaded from ~/.config/caelestia/desktop-hud.json
+    property bool configLoaded: false
     property bool clockEnabled: true
-    property bool depthEffectEnabled: true
+    property bool depthEffectEnabled: false
     property string depthMode: "auto"     // "auto", "random", "fixed"
     property string clockStyle: "ios"     // "ios", "cyberpunk", "minimal", "kanji", "neon"
     property string clockSize: "standard" // "mini", "compact", "standard", "large", "huge"
     property string aiModel: "birefnet-general" // "birefnet-general", "bria-rmbg", "isnet-anime", "isnet-general-use", "u2net", "silueta"
 
+    readonly property bool depthActive: root.configLoaded && root.clockEnabled && root.depthEffectEnabled
+        && Config.background.wallpaperEnabled && root.wallpaperPath !== ""
+
     // Cutout state
     readonly property string wallHash: root.wallpaperPath ? Qt.md5(root.wallpaperPath + "_" + root.aiModel) : ""
-    readonly property string cutoutPath: root.wallHash ? `${Paths.cache}/cutouts/${root.wallHash}.png` : ""
-    readonly property string jsonPath: root.wallHash ? `${Paths.cache}/cutouts/${root.wallHash}.json` : ""
+    readonly property string cutoutDir: `${Paths.cache}/cutouts`
+    readonly property string cutoutPath: root.wallHash ? `${root.cutoutDir}/${root.wallHash}.png` : ""
+    readonly property string jsonPath: root.wallHash ? `${root.cutoutDir}/${root.wallHash}.json` : ""
+    readonly property string rembgPython: `${Quickshell.env("XDG_DATA_HOME") || `${Paths.home}/.local/share`}/caelestia-rembg/bin/python3`
 
     property bool cutoutExists: false
     property bool analysisExists: false
     property var analysisData: null
-    readonly property bool cutoutReady: cutoutExists && analysisExists && (analysisData?.valid ?? false)
+    readonly property bool cutoutReady: root.depthActive && cutoutExists && analysisExists && (analysisData?.valid ?? false)
+
+    // Set when a refresh is requested while a check/generation is still running
+    // for a previous wallpaper; the chain restarts once that process exits.
+    property bool refreshPending: false
 
     // Layout / positioning
     property real targetX: (root.width - clockContainer.width) / 2
@@ -49,45 +62,66 @@ Item {
         }
     }
 
-    // Monitor shell.json for real-time config changes
+    readonly property string timeText: `${Time.hourStr}:${Time.minuteStr}${Time.amPmStr ? " " + Time.amPmStr : ""}`
+
+    function applyConfig(dc: var): void {
+        root.clockEnabled = dc?.enabled ?? true;
+        root.depthEffectEnabled = dc?.depthEffect ?? false;
+        root.depthMode = dc?.mode ?? "auto";
+        root.clockStyle = dc?.style ?? "ios";
+        root.clockSize = dc?.size ?? "standard";
+        root.aiModel = dc?.model ?? "birefnet-general";
+        root.configLoaded = true;
+    }
+
+    // Start (or restart) the cutout pipeline for the current wallpaper/model.
+    function refreshCutout(): void {
+        root.cutoutExists = false;
+        root.analysisExists = false;
+        root.analysisData = null;
+        root.updatePosition();
+
+        if (!root.depthActive)
+            return;
+        if (checkCutoutProc.running || rembgProc.running) {
+            root.refreshPending = true;
+            return;
+        }
+        root.refreshPending = false;
+        checkCutoutProc.running = true;
+    }
+
+    // Returns true (and restarts the pipeline) if the inputs changed while a
+    // process was running, so its result belongs to an outdated wallpaper.
+    function consumePendingRefresh(): bool {
+        if (!root.refreshPending)
+            return false;
+        root.refreshPending = false;
+        Qt.callLater(root.refreshCutout);
+        return true;
+    }
+
+    // Monitor the HUD config file for real-time changes
     FileView {
         id: configFile
 
-        path: `${Paths.config}/shell.json`
+        path: `${Paths.config}/desktop-hud.json`
         watchChanges: true
         printErrors: false
 
         onFileChanged: reload()
         onLoaded: {
             try {
-                const cfg = JSON.parse(text());
-                const dc = cfg?.background?.depthClock;
-                root.clockEnabled = dc?.enabled ?? true;
-                root.depthEffectEnabled = dc?.depthEffect ?? true;
-                root.depthMode = dc?.mode ?? "auto";
-                root.clockStyle = dc?.style ?? "ios";
-                root.clockSize = dc?.size ?? "standard";
-                root.aiModel = dc?.model ?? "birefnet-general";
+                root.applyConfig(JSON.parse(text())?.depthClock);
             } catch (e) {
-                root.clockEnabled = true;
-                root.depthEffectEnabled = true;
-                root.depthMode = "auto";
-                root.clockStyle = "ios";
-                root.clockSize = "standard";
-                root.aiModel = "birefnet-general";
+                console.warn(`DepthClock: invalid ${path}: ${e}`);
+                root.applyConfig(null);
             }
         }
-        onLoadFailed: {
-            root.clockEnabled = true;
-            root.depthEffectEnabled = true;
-            root.depthMode = "auto";
-            root.clockStyle = "ios";
-            root.clockSize = "standard";
-            root.aiModel = "birefnet-general";
-        }
+        onLoadFailed: root.applyConfig(null)
     }
 
-    // Monitor json analysis file
+    // Monitor the analysis JSON file
     FileView {
         id: jsonFile
 
@@ -97,17 +131,18 @@ Item {
 
         onFileChanged: reload()
         onLoaded: {
+            if (!root.depthActive)
+                return;
             try {
                 const data = JSON.parse(text());
                 root.analysisData = data;
                 root.analysisExists = true;
                 root.cutoutExists = true;
-                root.updatePosition();
             } catch (e) {
                 root.analysisData = null;
                 root.analysisExists = false;
-                root.updatePosition();
             }
+            root.updatePosition();
         }
         onLoadFailed: {
             root.analysisData = null;
@@ -116,91 +151,46 @@ Item {
         }
     }
 
-    Component.onCompleted: {
-        if (root.wallpaperPath) {
-            checkCutoutProc.running = true;
-        }
-    }
-
     onWallpaperPathChanged: {
         root.randomSeed = Math.random();
-        root.cutoutExists = false;
-        root.analysisExists = false;
-        root.analysisData = null;
-        if (root.wallpaperPath && root.clockEnabled && root.depthEffectEnabled) {
-            checkCutoutProc.running = true;
-        } else {
-            root.updatePosition();
-        }
+        root.refreshCutout();
     }
-
-    onClockEnabledChanged: {
-        if (root.clockEnabled && root.depthEffectEnabled && root.wallpaperPath) {
-            checkCutoutProc.running = true;
-        }
-        root.updatePosition();
-    }
-
-    onDepthEffectEnabledChanged: {
-        if (root.clockEnabled && root.depthEffectEnabled && root.wallpaperPath) {
-            checkCutoutProc.running = true;
-        }
-        root.updatePosition();
+    onDepthActiveChanged: root.refreshCutout()
+    onAiModelChanged: root.refreshCutout()
+    onPreviewingChanged: {
+        // A preview just ended: make sure the real wallpaper gets its cutout.
+        if (!root.previewing && root.depthActive && !root.cutoutReady)
+            root.refreshCutout();
     }
 
     onDepthModeChanged: root.updatePosition()
     onClockStyleChanged: root.updatePosition()
     onClockSizeChanged: root.updatePosition()
-    onAiModelChanged: {
-        root.cutoutExists = false;
-        root.analysisExists = false;
-        if (root.wallpaperPath) checkCutoutProc.running = true;
-    }
 
-    // Step 1: Check if cutout PNG exists
+    // Step 1: check whether the cutout PNG and its analysis are already cached
     Process {
         id: checkCutoutProc
 
-        command: ["test", "-f", root.cutoutPath]
+        command: ["sh", "-c", "[ -f \"$1\" ] && [ -f \"$2\" ]", "sh", root.cutoutPath, root.jsonPath]
         onExited: code => {
+            if (root.consumePendingRefresh())
+                return;
             if (code === 0) {
                 root.cutoutExists = true;
-                checkAnalysisProc.running = true;
-            } else {
-                root.cutoutExists = false;
-                mkdirProc.running = true;
-            }
-        }
-    }
-
-    Process {
-        id: checkAnalysisProc
-
-        command: ["test", "-f", root.jsonPath]
-        onExited: code => {
-            if (code === 0) {
                 root.analysisExists = true;
                 jsonFile.reload();
-            } else {
-                mkdirProc.running = true;
+            } else if (!root.previewing) {
+                rembgProc.running = true;
             }
         }
     }
 
-    // Step 1b: Ensure cutout directory exists
-    Process {
-        id: mkdirProc
-
-        command: ["mkdir", "-p", `${Paths.cache}/cutouts`]
-        onExited: rembgProc.running = true
-    }
-
-    // Step 2: Run rembg if not cached (supports custom model from config)
+    // Step 2: generate the cutout + analysis (serialized with the preload service)
     Process {
         id: rembgProc
 
         command: [
-            `${Paths.home}/.local/share/caelestia-rembg/bin/python3`,
+            root.rembgPython,
             `${Quickshell.shellDir}/scripts/depth_remove.py`,
             "--lock",
             root.aiModel,
@@ -209,6 +199,8 @@ Item {
             root.jsonPath
         ]
         onExited: code => {
+            if (root.consumePendingRefresh())
+                return;
             if (code === 0) {
                 root.cutoutExists = true;
                 root.analysisExists = true;
@@ -317,7 +309,7 @@ Item {
     onHeightChanged: updatePosition()
 
     // -------------------------------------------------------------
-    // COUCHE 2 : L'HORLOGE (5 STYLES MODULAIRES)
+    // LAYER 2: THE CLOCK (5 MODULAR STYLES)
     // -------------------------------------------------------------
     Item {
         id: clockContainer
@@ -353,7 +345,7 @@ Item {
         }
 
         // ==========================================
-        // STYLE 1 : iOS CLASSIC (Défaut)
+        // STYLE 1: iOS CLASSIC (default)
         // ==========================================
         Component {
             id: iosStyle
@@ -364,7 +356,7 @@ Item {
                 StyledText {
                     anchors.horizontalCenter: parent.horizontalCenter
                     text: {
-                        const str = Time.date.toLocaleDateString(Qt.locale("fr_FR"), "dddd d MMMM");
+                        const str = Time.date.toLocaleDateString(Qt.locale("en_US"), "dddd, MMMM d");
                         return str ? str.charAt(0).toUpperCase() + str.slice(1) : "";
                     }
                     font: Tokens.font.clock.size(Math.round(root.height * root.sizeScale * 0.16)).weight(Font.Medium).build()
@@ -374,7 +366,7 @@ Item {
 
                 StyledText {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    text: `${Time.hourStr}:${Time.minuteStr}`
+                    text: root.timeText
                     font: Tokens.font.clock.size(Math.round(root.height * root.sizeScale)).weight(Font.Black).build()
                     color: Colours.palette.m3primary
                 }
@@ -382,7 +374,7 @@ Item {
         }
 
         // ==========================================
-        // STYLE 2 : CYBERPUNK DIGITAL
+        // STYLE 2: CYBERPUNK DIGITAL
         // ==========================================
         Component {
             id: cyberpunkStyle
@@ -400,7 +392,7 @@ Item {
 
                 StyledText {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    text: `[ ${Time.hourStr}:${Time.minuteStr} ]`
+                    text: `[ ${root.timeText} ]`
                     font: Tokens.font.mono.size(Math.round(root.height * root.sizeScale * 0.92)).weight(Font.Bold).build()
                     color: Colours.palette.m3primary
                 }
@@ -408,7 +400,7 @@ Item {
         }
 
         // ==========================================
-        // STYLE 3 : MINIMALIST CLEAN
+        // STYLE 3: MINIMALIST CLEAN
         // ==========================================
         Component {
             id: minimalStyle
@@ -418,7 +410,7 @@ Item {
 
                 StyledText {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    text: `${Time.hourStr} : ${Time.minuteStr}`
+                    text: `${Time.hourStr} : ${Time.minuteStr}${Time.amPmStr ? " " + Time.amPmStr : ""}`
                     font: Tokens.font.clock.size(Math.round(root.height * root.sizeScale * 0.95)).weight(Font.ExtraLight).build()
                     color: Colours.palette.m3onSurface
                     opacity: 0.88
@@ -426,7 +418,7 @@ Item {
 
                 StyledText {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    text: Time.date.toLocaleDateString(Qt.locale("fr_FR"), "d MMMM yyyy").toUpperCase()
+                    text: Time.date.toLocaleDateString(Qt.locale("en_US"), "MMMM d, yyyy").toUpperCase()
                     font: Tokens.font.clock.size(Math.round(root.height * root.sizeScale * 0.12)).weight(Font.Light).build()
                     color: Colours.palette.m3primary
                     opacity: 0.75
@@ -435,7 +427,7 @@ Item {
         }
 
         // ==========================================
-        // STYLE 4 : KANJI ANIME
+        // STYLE 4: KANJI ANIME
         // ==========================================
         Component {
             id: kanjiStyle
@@ -453,7 +445,7 @@ Item {
 
                 StyledText {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    text: `${Time.hourStr}:${Time.minuteStr}`
+                    text: root.timeText
                     font: Tokens.font.clock.size(Math.round(root.height * root.sizeScale)).weight(Font.ExtraBold).build()
                     color: Colours.palette.m3primary
                 }
@@ -461,7 +453,7 @@ Item {
         }
 
         // ==========================================
-        // STYLE 5 : NEON SYNTHWAVE
+        // STYLE 5: NEON SYNTHWAVE
         // ==========================================
         Component {
             id: neonStyle
@@ -471,14 +463,14 @@ Item {
 
                 StyledText {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    text: `✦ ${Time.date.toLocaleDateString(Qt.locale("fr_FR"), "dddd").toUpperCase()} ✦`
+                    text: `✦ ${Time.date.toLocaleDateString(Qt.locale("en_US"), "dddd").toUpperCase()} ✦`
                     font: Tokens.font.clock.size(Math.round(root.height * root.sizeScale * 0.14)).weight(Font.Bold).build()
                     color: Colours.palette.m3tertiary
                 }
 
                 StyledText {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    text: `${Time.hourStr}:${Time.minuteStr}`
+                    text: root.timeText
                     font: Tokens.font.clock.size(Math.round(root.height * root.sizeScale * 1.05)).weight(Font.Black).build()
                     color: Colours.palette.m3primary
                 }
@@ -487,7 +479,7 @@ Item {
     }
 
     // -------------------------------------------------------------
-    // COUCHE 3 : FOND D'ÉCRAN DÉTOURÉ (PNG transparent) PAR-DESSUS L'HEURE
+    // LAYER 3: WALLPAPER CUTOUT (transparent PNG) ABOVE THE CLOCK
     // -------------------------------------------------------------
     Image {
         id: cutoutImage

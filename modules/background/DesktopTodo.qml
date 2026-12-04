@@ -7,37 +7,50 @@ import Quickshell
 import Quickshell.Io
 import qs.components
 import qs.services
+import qs.utils
 
+// GitLab To-Do list (mentions, review requests, assignments, ...), fetched by
+// scripts/gitlab_hud.py through glab. Clicking an item opens it in the browser.
 Item {
     id: root
 
     width: 380
     implicitHeight: col.implicitHeight
 
-    readonly property string todoPath: `${Quickshell.env("HOME")}/.config/desktop-todo.txt`
-    property var tasks: []
-
-    function parseTodo(rawText: string): void {
-        const lines = rawText.split("\n").map(l => l.trim()).filter(l => l.length > 0);
-        const out = [];
-        for (let i = 0; i < lines.length; i++) {
-            const line = lines[i];
-            const done = line.startsWith("x ");
-            out.push({
-                done: done,
-                label: done ? line.slice(2).trim() : line
-            });
-        }
-        root.tasks = out;
-    }
+    readonly property int maxItems: 6
+    readonly property string cachePath: `${Paths.cache}/gitlab_todos.json`
+    property var todoData: null
+    readonly property var todos: root.todoData?.todos ?? []
 
     FileView {
-        id: todoFile
-        path: root.todoPath
+        id: cacheFile
+        path: root.cachePath
         watchChanges: true
         printErrors: false
         onFileChanged: reload()
-        onLoaded: root.parseTodo(text())
+        onLoaded: {
+            try {
+                root.todoData = JSON.parse(text());
+            } catch (e) {}
+        }
+    }
+
+    Process {
+        id: fetchProc
+        command: ["python3", `${Quickshell.shellDir}/scripts/gitlab_hud.py`, "todos"]
+        onExited: code => {
+            if (code === 0) cacheFile.reload();
+        }
+    }
+
+    Timer {
+        interval: 120000 // 2 min (the script skips the fetch if the cache is fresher)
+        repeat: true
+        running: true
+        triggeredOnStart: true
+        onTriggered: {
+            if (!fetchProc.running) fetchProc.running = true;
+        }
     }
 
     layer.enabled: true
@@ -55,44 +68,96 @@ Item {
 
         DesktopSectionHeader {
             Layout.fillWidth: true
-            title: "À FAIRE"
+            title: root.todos.length > 0 ? `TO DO · ${root.todos.length}` : "TO DO"
+        }
+
+        Text {
+            Layout.fillWidth: true
+            visible: root.todos.length === 0
+            text: root.todoData ? "All caught up" : "Waiting for GitLab..."
+            color: Colours.palette.m3onSurfaceVariant
+            font.family: "Rubik"
+            font.pixelSize: 16
+            renderType: Text.NativeRendering
+            Behavior on color { CAnim {} }
         }
 
         ColumnLayout {
             Layout.fillWidth: true
-            spacing: 12
+            spacing: 10
 
             Repeater {
-                model: root.tasks
+                model: root.todos.slice(0, root.maxItems)
 
-                delegate: RowLayout {
+                delegate: Item {
+                    id: todoRow
+
                     required property var modelData
                     Layout.fillWidth: true
-                    spacing: 12
+                    implicitHeight: rowLayout.implicitHeight
 
-                    Rectangle {
-                        width: 16
-                        height: 16
-                        radius: 8
-                        color: modelData.done ? Colours.palette.m3primary : "transparent"
-                        border.width: modelData.done ? 0 : 1.5
-                        border.color: Qt.rgba(Colours.palette.m3onSurface.r, Colours.palette.m3onSurface.g, Colours.palette.m3onSurface.b, 0.75)
-                        Behavior on color { CAnim {} }
+                    MouseArea {
+                        id: todoMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        enabled: (todoRow.modelData.url ?? "") !== ""
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: Qt.openUrlExternally(todoRow.modelData.url)
                     }
 
-                    Text {
-                        Layout.fillWidth: true
-                        text: modelData.label
-                        color: Colours.palette.m3onSurface
-                        opacity: modelData.done ? 0.60 : 1.0
-                        font.family: "Rubik"
-                        font.pixelSize: 16
-                        font.strikeout: modelData.done
-                        elide: Text.ElideRight
-                        renderType: Text.NativeRendering
-                        Behavior on color { CAnim {} }
+                    RowLayout {
+                        id: rowLayout
+                        width: parent.width
+                        spacing: 12
+
+                        Rectangle {
+                            Layout.alignment: Qt.AlignTop
+                            Layout.topMargin: 3
+                            width: 16
+                            height: 16
+                            radius: 8
+                            color: "transparent"
+                            border.width: 1.5
+                            border.color: Qt.rgba(Colours.palette.m3onSurface.r, Colours.palette.m3onSurface.g, Colours.palette.m3onSurface.b, 0.75)
+                        }
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 1
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: todoRow.modelData.title
+                                color: todoMouse.containsMouse ? Colours.palette.m3primary : Colours.palette.m3onSurface
+                                font.family: "Rubik"
+                                font.pixelSize: 16
+                                elide: Text.ElideRight
+                                renderType: Text.NativeRendering
+                                Behavior on color { CAnim {} }
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: [todoRow.modelData.action, `${todoRow.modelData.project}${todoRow.modelData.ref}`].filter(s => s).join(" · ")
+                                color: Colours.palette.m3onSurfaceVariant
+                                font.family: "Rubik"
+                                font.pixelSize: 12
+                                elide: Text.ElideRight
+                                renderType: Text.NativeRendering
+                                Behavior on color { CAnim {} }
+                            }
+                        }
                     }
                 }
+            }
+
+            Text {
+                visible: root.todos.length > root.maxItems
+                text: `+${root.todos.length - root.maxItems} more`
+                color: Colours.palette.m3onSurfaceVariant
+                font.family: "Rubik"
+                font.pixelSize: 12
+                renderType: Text.NativeRendering
             }
         }
     }

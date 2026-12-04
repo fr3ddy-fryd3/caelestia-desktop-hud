@@ -23,7 +23,9 @@ def process_image(model: str, input_path: str, output_path: str) -> None:
     options.enable_cpu_mem_arena = False
     options.enable_mem_pattern = False
 
-    session = new_session(model, sess_options=options)
+    # rembg's keyword is `sess_opts`; anything else is silently swallowed by
+    # **kwargs and the thread limits above would never apply.
+    session = new_session(model, sess_opts=options)
     temporary_path = output_path + ".tmp.png"
     try:
         with Image.open(input_path) as image:
@@ -75,6 +77,7 @@ def main() -> None:
         sys.exit(1)
 
     model, input_path, output_path, analysis_path = args
+    os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
     if lock_requested:
         with open(LOCK_PATH, "w") as lock_file:
             fcntl.flock(lock_file, fcntl.LOCK_EX)

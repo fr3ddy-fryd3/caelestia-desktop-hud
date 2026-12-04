@@ -14,25 +14,23 @@ Borderless, Material You–synced desktop widgets, an iOS-style AI depth-effect 
   - Smart placement algorithm (`depth_analyse.py`) positions the clock cleanly around the subject (`auto`, `random`, or `fixed`), with 5 clock styles (`ios`, `cyberpunk`, `minimal`, `kanji`, `neon`) and 5 sizes (`mini`, `compact`, `standard`, `large`, `huge`).
   - On-demand `systemd --user` preload service (`CPUQuota=60%`, `MemoryMax=3G`) — processes wallpaper changes only, bounds cutout generation to 2048 px per side, and limits retries after repeated failures.
 - **Left Column Widgets (`x=110`, `width=380`)**
-  - **Weather (`DesktopWeather.qml`)**: Current temp, feels-like, humidity & 4-day forecast via `wttr.in` (IP-based, 30-min refresh + offline cache) + Caelestia's session animated mascot (`kurukuru.gif`).
-  - **Todo (`DesktopTodo.qml`)**: Plain-text checklist backed by `~/.config/desktop-todo.txt` (`x ` prefix marks completed items).
+  - **Weather (`DesktopWeather.qml`)**: Current temp, conditions, feels-like, humidity & 4-day forecast from **Caelestia's own Weather service**, so the city and units from `shell.json` (`services.weatherLocation`, `services.weatherUnits`) apply. Plus Caelestia's session animated mascot.
+  - **To Do (`DesktopTodo.qml`)**: Your **GitLab To-Do list** (mentions, review requests, assignments, ...) via `glab`, refreshed every 2 min. Click an item to open it in the browser.
   - **Live Synced Lyrics (`DesktopLyrics.qml`)**: Connects directly to Caelestia's `Lyrics` service (LRCLIB / NetEase) and scrolls synced lyrics above the player.
-  - **Now Playing (`DesktopNowPlaying.qml`)**: MPRIS integration (`Players.active`), round album art, clickable **Previous / Play-Pause / Next / Lyrics toggle** controls, beat-synced **Bongo Cat** when playing, plus **ShigurePls / konataPls** (from 7TV) dancing directly on the *EN LECTURE* underline and alternating randomly on track change or lyrics toggle.
+  - **Now Playing (`DesktopNowPlaying.qml`)**: MPRIS integration (`Players.active`), round album art, clickable **Previous / Play-Pause / Next / Lyrics toggle** controls, beat-synced **Bongo Cat** when playing, plus **ShigurePls / konataPls** (from 7TV) dancing directly on the *NOW PLAYING* underline and alternating randomly on track change or lyrics toggle.
 - **Right Column Widgets (`rightMargin=50`)**
-  - **Agenda (`DesktopAgenda.qml`)**: Plain-text schedule backed by `~/.config/desktop-agenda.txt` (`HH:MM|Title|Day`).
-  - **System Monitor (`DesktopSystem.qml`)**: CPU, RAM, Disk, Temperature bars + network throughput (`↓ / ↑`) and uptime via `/proc`, `df`, and `sensors` (2s refresh).
-  - **GitHub Activity (`GithubActivity.qml`)**: 16-week contribution heatmap, yearly total, longest streak, repos/stars/followers, and recent commits via `gh api graphql` with full offline cache (`~/.cache/caelestia/github_activity.json`).
+  - **System Monitor (`DesktopSystem.qml`)**: CPU, RAM, Disk, Temperature bars + network throughput (`↓ / ↑`) and uptime, read straight from `/proc` and `/sys` (hottest thermal zone / hwmon sensor; 2s refresh).
+  - **GitLab Activity (`GitlabActivity.qml`)**: 16-week contribution heatmap, yearly total, longest streak, projects / open MRs / pending reviews / assigned issues, and recent activity, via `glab api` (events API), refreshed every 10 min with an offline cache (`~/.cache/caelestia/gitlab_activity.json`). Click the header to open your profile.
 
 ---
 
 ## Prerequisites
 
-- Working **[Caelestia Shell](https://github.com/caelestia-dots/shell)** install at `~/.config/quickshell/caelestia`
+- Working **[Caelestia Shell](https://github.com/caelestia-dots/shell)** **2.5.0** install — either the `caelestia-shell` package (`/etc/xdg/quickshell/caelestia`) or a user copy at `~/.config/quickshell/caelestia`
 - `quickshell`, `python3`, `curl`
 - **Recommended:**
   - `ttf-rubik` (or Rubik font installed)
-  - `lm_sensors` (`sensors` command for CPU temperature)
-  - `gh` ([GitHub CLI](https://cli.github.com/)) authenticated via `gh auth login` (for the GitHub widget)
+  - `glab` ([GitLab CLI](https://gitlab.com/gitlab-org/cli)) authenticated via `glab auth login` (for the To Do and GitLab widgets)
   - `playerctl` / MPRIS-compatible music player (Feishin, Spotify, mpv-mpris, etc.)
 
 ---
@@ -55,69 +53,67 @@ cd caelestia-desktop-hud
 ./install.sh --no-depth
 ```
 
-`install.sh` automatically backs up your existing `~/.config/quickshell/caelestia/modules/background/` and `shell.json` before copying anything, so you can revert anytime with:
+`install.sh` automatically backs up your existing `~/.config/quickshell/caelestia/modules/background/` and `~/.config/caelestia/shell.json` before copying anything, so you can revert anytime with:
 
 ```bash
 ./uninstall.sh
 ```
 
+### Packaged Caelestia (`caelestia-shell` from pacman/AUR)
+
+Quickshell has no overlay mechanism: a config is used as a whole. If Caelestia is only installed system-wide, the installer copies `/etc/xdg/quickshell/caelestia` to `~/.config/quickshell/caelestia` and installs the HUD into that copy. The copy **shadows the package**, so after upgrading `caelestia-shell` the shell keeps running the old copy. Re-running `./install.sh` detects this and tells you; refresh the copy with:
+
+```bash
+./uninstall.sh --remove-seeded-config && ./install.sh
+```
+
+`modules/background/Background.qml` replaces Caelestia's own file and is based on the **2.5.0** version; other Caelestia versions may need it re-synced.
+
 ---
 
 ## Configuration & Customization
 
-### Depth Clock (`~/.config/caelestia/shell.json`)
+### Depth Clock (`~/.config/caelestia/desktop-hud.json`)
 
 ```json
 {
-  "background": {
-    "wallpaperEnabled": true,
-    "depthClock": {
-      "enabled": true,
-      "depthEffect": true,
-      "mode": "auto",
-      "style": "ios",
-      "size": "mini",
-      "model": "birefnet-general"
-    }
+  "depthClock": {
+    "enabled": true,
+    "depthEffect": true,
+    "mode": "auto",
+    "style": "ios",
+    "size": "mini",
+    "model": "birefnet-general"
   }
 }
 ```
 
+Changes apply live. The settings live in their own file because Caelestia 2.5.0 validates `shell.json` and warns about unknown options; the installer moves a `background.depthClock` block left by older HUD versions into this file. In `shell.json` the installer only sets `background.desktopClock.enabled: false` (the depth clock replaces Caelestia's clock) and `background.wallpaperEnabled: true` if unset. The depth effect needs Caelestia to draw the wallpaper (`wallpaperEnabled: true`).
+
 - `style`: `"ios"`, `"cyberpunk"`, `"minimal"`, `"kanji"`, `"neon"`
 - `size`: `"mini"`, `"compact"`, `"standard"`, `"large"`, `"huge"`
 - `mode`: `"auto"`, `"random"`, `"fixed"`
-- `model`: `"birefnet-general"`, `"u2net"`, `"isnet-anime"`, `"isnet-general-use"`, `"bria-rmbg"`, `"silueta"`
+- `model`: `"birefnet-general"`, `"u2net"`, `"isnet-anime"`, `"isnet-general-use"`, `"bria-rmbg"`, `"silueta"` (re-run `./install.sh --model <name>` to pre-download a new one, or let the first cutout download it)
 
-### Todo & Agenda Files
+Wallpapers previewed in Caelestia's wallpaper picker use an existing cutout if there is one, but never start a new (CPU-heavy) generation; only the wallpaper you actually apply does.
 
-- **`~/.config/desktop-todo.txt`** (one task per line; prefix `x ` to mark done):
-  ```text
-  x Done task example
-  Pending task example
-  ```
-- **`~/.config/desktop-agenda.txt`** (`HH:MM|Title|Day`):
-  ```text
-  09:30|Morning Coffee & Focus|Today
-  14:00|Code Review|Today
-  19:00|Evening Walk|Tomorrow
-  ```
+### GitLab (To Do + Activity)
 
-### GitHub Activity Widget
-
-No configuration needed — the widget automatically fetches **your own** GitHub activity based on whoever is authenticated with the GitHub CLI on your machine. Just run once:
+Both widgets use `glab` and whatever account it is logged in to; nothing else to configure:
 
 ```bash
-gh auth login
+glab auth login --hostname gitlab.example.com
 ```
 
-> [!NOTE]
-> If `gh` is not installed or not authenticated, the widget silently falls back to the last cached data (`~/.cache/caelestia/github_activity.json`). No crash, just stale data.
+The instance is `gitlab.host` in `~/.config/caelestia/desktop-hud.json`. The installer fills it in with the first host `glab auth status` shows as logged in (`--gitlab-host <host>` overrides that). Data is fetched by `scripts/gitlab_hud.py` (`todos` / `activity`); if a fetch fails, the widgets keep showing the last cache (`~/.cache/caelestia/gitlab_*.json`).
 
-### Dancing Mascots & Language
+### Dancing Mascots, Language & Layout
 
 - Mascot GIFs/WebPs live in `~/.config/quickshell/caelestia/assets/` (`shigurepls.webp`, `konatapls.gif`) and are listed in `danceMascot.mascots` inside `modules/background/Background.qml`. Drop more 7TV transparent `.webp`/`.gif` files there and add them to the array!
-- Widget headers and weather strings currently default to French (`MÉTÉO`, `À FAIRE`, `EN LECTURE`, `lang=fr` in `DesktopWeather.qml`). You can easily edit the `title:` strings in `Desktop*.qml` and switch `lang=fr` to `lang=en` in `DesktopWeather.qml` if preferred.
-- Widget positions in `Background.qml` are tuned for **1920×1080**; adjust `x` / `y` / `rightMargin` if you run a different resolution.
+- All widget text is in English, and clock dates use the `en_US` locale (`Qt.locale("en_US")` in `DepthClock.qml`). The `kanji` clock style is intentionally Japanese. Weather condition names come from Caelestia's Weather service.
+- The 12-hour clock setting of Caelestia is respected (AM/PM is shown).
+- The widgets are drawn on every monitor that has Caelestia's background enabled.
+- The layout adapts to the screen height (designed at 1920×1080, also tested on 1920×1200): the left column stacks weather and to-do from the top and pins Now Playing to the bottom; the right column (system monitor above GitLab activity) is pinned to the bottom as well. Widgets keep the same visible distance from Caelestia's frame on every side, measured from the bar's actual width on the left and from the border elsewhere (`hud.margin` in `Background.qml`: 50 px, or more if needed to stay clear of the band along the frame where Caelestia catches drag-to-open gestures on an empty workspace — it is as wide as the largest `dragThreshold` of the dashboard/launcher/session/sidebar panels in `shell.json`, and widgets inside it would not receive clicks).
 
 ---
 
@@ -127,12 +123,10 @@ gh auth login
 |-----------|---------|
 | **Distro** | CachyOS (Arch-based) |
 | **Compositor** | Hyprland |
-| **Shell** | Caelestia Shell (Quickshell 0.2.x) |
-| **Display** | 1920×1080 |
-| **Qt** | 6.11.x |
-
-> [!NOTE]
-> Positions are tuned for **1920×1080**. If you run a different resolution, adjust `x` / `y` / `rightMargin` values in `modules/background/Background.qml`.
+| **Shell** | Caelestia Shell 2.5.0 (`caelestia-shell` package) |
+| **Quickshell** | 0.3.2 |
+| **Displays** | 1920×1200 (16:10) + 3840×2160 @1.5 (16:9) |
+| **Qt** | 6.12.x |
 
 ---
 

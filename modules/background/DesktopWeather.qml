@@ -4,7 +4,6 @@ import QtQuick
 import QtQuick.Effects
 import QtQuick.Layouts
 import Quickshell
-import Quickshell.Io
 import Caelestia.Config
 import qs.components
 import qs.services
@@ -16,70 +15,23 @@ Item {
     width: 380
     implicitHeight: col.implicitHeight
 
-    readonly property string cachePath: `${Paths.cache}/weather.json`
-    property string tempNow: "--°"
-    property string descNow: "Chargement..."
-    property string subNow: "Ressenti --° · Humidité -- %"
-    property var forecast: [
-        { day: "Ven", temp: "--°" },
-        { day: "Sam", temp: "--°" },
-        { day: "Dim", temp: "--°" },
-        { day: "Lun", temp: "--°" }
-    ]
+    // Data comes from Caelestia's own Weather service, so the location and units
+    // configured in shell.json (services.weatherLocation / weatherUnits) apply.
+    readonly property var forecast: (Weather.forecast ?? []).slice(0, 4).map(f => ({
+        day: root.dayShort(f.date),
+        temp: Weather.formatTemp(f.maxTempC, true)
+    }))
 
     function dayShort(dateStr: string): string {
-        const d = new Date(dateStr + "T12:00:00");
-        const names = ["Dim", "Lun", "Mar", "Mer", "Jeu", "Ven", "Sam"];
+        const d = new Date(`${dateStr.replace(/\//g, "-")}T12:00:00`);
+        const names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
         return isNaN(d.getDay()) ? "" : names[d.getDay()];
     }
 
-    function parseWeather(rawText: string): void {
-        try {
-            const j = JSON.parse(rawText);
-            const cur = j.current_condition[0];
-            root.tempNow = `${cur.temp_C}°`;
-            const frDesc = cur.lang_fr && cur.lang_fr.length > 0 ? cur.lang_fr[0].value : cur.weatherDesc[0].value;
-            root.descNow = frDesc;
-            root.subNow = `Ressenti ${cur.FeelsLikeC}° · Humidité ${cur.humidity} %`;
-
-            const days = j.weather || [];
-            const arr = [];
-            for (let i = 0; i < Math.min(4, days.length); i++) {
-                arr.push({
-                    day: root.dayShort(days[i].date),
-                    temp: `${days[i].maxtempC}°`
-                });
-            }
-            if (arr.length > 0) root.forecast = arr;
-        } catch (e) {}
-    }
-
-    FileView {
-        id: weatherCache
-        path: root.cachePath
-        printErrors: false
-        onLoaded: root.parseWeather(text())
-    }
-
-    Process {
-        id: fetchWeather
-        command: [
-            "bash", "-c",
-            `mkdir -p '${Paths.cache}' && data=$(curl -sf --max-time 15 'https://wttr.in/?format=j1&lang=fr') && [ -n "$data" ] && printf '%s' "$data" > '${root.cachePath}.tmp' && mv '${root.cachePath}.tmp' '${root.cachePath}'`
-        ]
-        onExited: code => {
-            if (code === 0) weatherCache.reload();
-        }
-    }
-
-    Timer {
-        interval: 1800000 // 30 min
-        repeat: true
-        running: true
-        triggeredOnStart: true
-        onTriggered: {
-            if (!fetchWeather.running) fetchWeather.running = true;
-        }
+    Component.onCompleted: {
+        // The shell loads the service at startup; this only matters if it has no data yet.
+        if (!Weather.cc)
+            Weather.reload();
     }
 
     layer.enabled: true
@@ -97,7 +49,7 @@ Item {
 
         DesktopSectionHeader {
             Layout.fillWidth: true
-            title: "MÉTÉO"
+            title: Weather.city ? `WEATHER · ${Weather.city}` : "WEATHER"
         }
 
         RowLayout {
@@ -105,7 +57,7 @@ Item {
             spacing: 14
 
             Text {
-                text: root.tempNow
+                text: Weather.cc ? Weather.formatTemp(Weather.cc.tempC, true) : "--°"
                 color: Colours.palette.m3primary
                 font.family: "Rubik"
                 font.pixelSize: 76
@@ -121,7 +73,7 @@ Item {
 
                 Text {
                     Layout.fillWidth: true
-                    text: root.descNow
+                    text: Weather.cc ? Weather.description : "Loading..."
                     color: Colours.palette.m3onSurface
                     font.family: "Rubik"
                     font.pixelSize: 19
@@ -132,10 +84,12 @@ Item {
 
                 Text {
                     Layout.fillWidth: true
-                    text: root.subNow
+                    text: Weather.cc ? `Feels like ${Weather.formatTemp(Weather.cc.feelsLikeC, true)} · Humidity ${Weather.humidity} %` : "Feels like --° · Humidity -- %"
                     color: Colours.palette.m3onSurfaceVariant
                     font.family: "Rubik"
                     font.pixelSize: 14
+                    wrapMode: Text.WordWrap
+                    maximumLineCount: 2
                     elide: Text.ElideRight
                     renderType: Text.NativeRendering
                     Behavior on color { CAnim {} }

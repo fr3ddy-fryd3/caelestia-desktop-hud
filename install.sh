@@ -4,6 +4,7 @@ set -euo pipefail
 REPO_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 QS_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/quickshell/caelestia"
 CAELESTIA_CFG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/caelestia"
+HUD_CFG="$CAELESTIA_CFG_DIR/desktop-hud.json"
 VENV_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/caelestia-rembg"
 REMBG_HOME="${XDG_DATA_HOME:-$HOME/.local/share}/rembg"
 SYSTEMD_USER_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
@@ -14,7 +15,9 @@ SEEDED_MARKER="$QS_DIR/.seeded-from-system"
 BACKUP_NAME_RE='^\.backup-desktop-hud-[0-9]{8}-[0-9]{6}$'
 
 INSTALL_DEPTH=1
-AI_MODEL="birefnet-general"
+GITLAB_HOST=""   # from --gitlab-host: always written to the config
+GITLAB_DETECTED=""   # first host glab is logged in to: used only if none is configured
+AI_MODEL=""   # empty: keep the configured model (default birefnet-general)
 AUTO_YES=0   # accepted for compatibility; the installer never prompts
 
 # Temp dir used while copying a system-wide config; removed on any exit.
@@ -37,8 +40,12 @@ Install Caelestia Desktop HUD (depth-effect clock + Material You desktop widgets
 
 Options:
   --no-depth         Skip Python rembg venv, AI model download, and depth service
-  --model <name>     AI segmentation model to pre-download (default: birefnet-general)
+  --model <name>     AI segmentation model to use and pre-download
+                     (default: the configured one, else birefnet-general)
                      Alternatives: u2net (smaller/faster), isnet-anime, silueta
+  --gitlab-host <h>  GitLab instance for the To-Do and activity widgets
+                     (default: the configured one, else the first host that
+                     `glab auth status` shows as logged in)
   -y, --yes          Non-interactive mode (assume yes to prompts)
   -h, --help         Show this help message
 EOF
@@ -48,6 +55,7 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         --no-depth) INSTALL_DEPTH=0; shift ;;
         --model) AI_MODEL="${2:?Missing model name}"; shift 2 ;;
+        --gitlab-host) GITLAB_HOST="${2:?Missing host name}"; shift 2 ;;
         -y|--yes) AUTO_YES=1; shift ;;
         -h|--help) usage; exit 0 ;;
         *) echo "Unknown option: $1"; usage; exit 1 ;;
@@ -59,81 +67,106 @@ ok()    { printf '\033[1;32m  ✓\033[0m %s\n' "$*"; }
 warn()  { printf '\033[1;33m  !\033[0m %s\n' "$*"; }
 err()   { printf '\033[1;31m  ✗\033[0m %s\n' "$*" >&2; }
 
-# Merge the depthClock settings into a shell.json.
-#   merge_json <file> <model> <depth 0|1> [write|check]
-# "check" validates the file (and the parts we are about to touch) without
-# writing anything. "write" edits atomically and keeps the file's mode. Symlinks
-# (e.g. dotfile managers) are followed, so the link itself is preserved.
-merge_json() {
-    local target="$1" model="$2" depth_enabled="$3" mode="${4:-write}"
+# Write the HUD settings and adjust Caelestia's shell.json.
+#   merge_config <shell.json> <desktop-hud.json> <model> <depth 0|1> [write|check]
+# shell.json: the built-in desktop clock is disabled and any "background.depthClock"
+# block left by older HUD versions is moved out (Caelestia >= 2.5 validates
+# shell.json and warns about unknown options). desktop-hud.json: the depthClock
+# settings; existing values are kept, except depthEffect (follows --no-depth)
+# and model (follows --model when given). "check" validates both files without writing anything.
+# "write" edits atomically and keeps each file's mode. Symlinks (e.g. dotfile
+# managers) are followed, so the link itself is preserved.
+merge_config() {
+    local shell_json="$1" hud_json="$2" model="$3" depth_enabled="$4" mode="${5:-write}"
     if [[ "$mode" == write ]]; then
-        mkdir -p "$(dirname "$(realpath -m -- "$target")")"
+        mkdir -p "$(dirname "$(realpath -m -- "$shell_json")")" "$(dirname "$(realpath -m -- "$hud_json")")"
     fi
-    python3 - "$target" "$model" "$depth_enabled" "$mode" <<'PY'
+    python3 - "$shell_json" "$hud_json" "$model" "$depth_enabled" "$mode" "$GITLAB_HOST" "$GITLAB_DETECTED" <<'PY'
 import json, os, stat, sys
 
-path = os.path.realpath(sys.argv[1])
-model, depth_flag, mode = sys.argv[2], (sys.argv[3] == "1"), sys.argv[4]
+shell_path = os.path.realpath(sys.argv[1])
+hud_path = os.path.realpath(sys.argv[2])
+model, depth_flag, mode = sys.argv[3], (sys.argv[4] == "1"), sys.argv[5]
+gitlab_host, gitlab_detected = sys.argv[6], sys.argv[7]
 
-def fail(msg):
+def fail(path, msg):
     sys.exit(f"{path}: {msg}")
 
-data = {}
-if os.path.isfile(path):
+def load(path):
+    if not os.path.isfile(path):
+        return {}
     try:
         with open(path, "r") as f:
             raw = f.read()
     except OSError as e:
-        fail(f"cannot read file: {e}")
-    if raw.strip():
-        try:
-            data = json.loads(raw)
-        except ValueError as e:
-            fail(f"not valid JSON ({e})")
-if not isinstance(data, dict):
-    fail("top-level value is not a JSON object")
+        fail(path, f"cannot read file: {e}")
+    if not raw.strip():
+        return {}
+    try:
+        data = json.loads(raw)
+    except ValueError as e:
+        fail(path, f"not valid JSON ({e})")
+    if not isinstance(data, dict):
+        fail(path, "top-level value is not a JSON object")
+    return data
 
-def sub(parent, key):
+def sub(path, parent, key):
     value = parent.setdefault(key, {})
     if not isinstance(value, dict):
-        fail(f"'{key}' is not a JSON object")
+        fail(path, f"'{key}' is not a JSON object")
     return value
 
-bg = sub(data, "background")
+def save(path, data):
+    tmp = f"{path}.tmp.{os.getpid()}"
+    try:
+        with open(tmp, "w") as f:
+            json.dump(data, f, indent=4)
+            f.write("\n")
+        if os.path.exists(path):
+            os.chmod(tmp, stat.S_IMODE(os.stat(path).st_mode))
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        raise
+
+shell = load(shell_path)
+hud = load(hud_path)
+
+bg = sub(shell_path, shell, "background")
 bg.setdefault("wallpaperEnabled", True)
-sub(bg, "desktopClock")["enabled"] = False
-dc = sub(bg, "depthClock")
-dc.setdefault("enabled", True)
+sub(shell_path, bg, "desktopClock")["enabled"] = False
+legacy = bg.pop("depthClock", None)
+if not isinstance(legacy, dict):
+    legacy = {}
+
+dc = sub(hud_path, hud, "depthClock")
+for key, default in (("enabled", True), ("mode", "auto"), ("style", "ios"), ("size", "mini")):
+    dc.setdefault(key, legacy.get(key, default))
 dc["depthEffect"] = depth_flag
-dc.setdefault("mode", "auto")
-dc.setdefault("style", "ios")
-dc.setdefault("size", "mini")
-dc["model"] = model
+if model:
+    dc["model"] = model
+else:
+    dc.setdefault("model", legacy.get("model", "birefnet-general"))
+
+gl = sub(hud_path, hud, "gitlab")
+if gitlab_host:
+    gl["host"] = gitlab_host
+elif gitlab_detected:
+    gl.setdefault("host", gitlab_detected)
 
 if mode == "check":
     sys.exit(0)
 
-tmp = f"{path}.tmp.{os.getpid()}"
-try:
-    with open(tmp, "w") as f:
-        json.dump(data, f, indent=4)
-        f.write("\n")
-    if os.path.exists(path):
-        os.chmod(tmp, stat.S_IMODE(os.stat(path).st_mode))
-    os.replace(tmp, path)
-except BaseException:
-    if os.path.exists(tmp):
-        os.remove(tmp)
-    raise
+save(shell_path, shell)
+save(hud_path, hud)
 PY
 }
 
-# Refuse to continue if an existing shell.json cannot be merged safely.
-preflight_json() {
-    local f="$1"
-    [[ -e "$f" ]] || return 0
-    if ! merge_json "$f" "$AI_MODEL" "$INSTALL_DEPTH" check; then
-        err "Refusing to modify $f (see the message above)."
+# Refuse to continue if the config files cannot be merged safely.
+preflight_config() {
+    if ! merge_config "$CAELESTIA_CFG_DIR/shell.json" "$HUD_CFG" "$AI_MODEL" "$INSTALL_DEPTH" check; then
+        err "Refusing to modify the configuration (see the message above)."
         err "Fix or move that file, then re-run the installer. Nothing has been changed."
         return 1
     fi
@@ -162,7 +195,6 @@ find_system_qs_dir() {
 # $QS_DIR behind that later runs would mistake for a real user config.
 seed_user_config() {
     local src="$1" parent
-    preflight_json "$src/shell.json" || exit 1
     parent="$(dirname "$QS_DIR")"
     mkdir -p "$parent"
     SEED_TMP="$parent/.caelestia-seed.$$"
@@ -215,13 +247,21 @@ if (( ${#missing_req[@]} > 0 )); then
     exit 1
 fi
 
-command -v sensors >/dev/null 2>&1 || warn "'sensors' (lm_sensors) not found — CPU temp widget will read sysfs/fallback."
-command -v gh >/dev/null 2>&1 || warn "'gh' (GitHub CLI) not found — GitHub widget needs 'gh auth login' to fetch your stats."
+# GitLab widgets (To-Do list + activity) go through glab and its login.
+if command -v glab >/dev/null 2>&1; then
+    # glab exits non-zero if *any* configured host is not logged in; only the output matters.
+    GITLAB_DETECTED="$( (glab auth status 2>&1 || true) | sed -n 's/.*Logged in to \([^ ]*\) as .*/\1/p' | head -n1)"
+    if [[ -z "$GITLAB_HOST$GITLAB_DETECTED" ]]; then
+        warn "glab is not logged in to any GitLab host — run 'glab auth login' for the To-Do and GitLab widgets."
+    fi
+else
+    warn "'glab' (GitLab CLI) not found — the To-Do and GitLab widgets need it ('glab auth login')."
+fi
 if command -v fc-list >/dev/null 2>&1; then
     fc-list : family | grep -qi "Rubik" || warn "Font 'Rubik' not found — install ttf-rubik (or google-fonts) for exact typography."
 fi
 
-preflight_json "$CAELESTIA_CFG_DIR/shell.json" || exit 1
+preflight_config || exit 1
 
 # A symlink into a root-owned location (e.g. ~/.config/quickshell/caelestia ->
 # /etc/xdg/quickshell/caelestia) passes the checks below, but every write after
@@ -254,7 +294,30 @@ if [[ ! -w "$QS_DIR" ]]; then
     exit 1
 fi
 
-preflight_json "$QS_DIR/shell.json" || exit 1
+# A copy of the packaged config does not follow caelestia-shell updates. If the
+# package changed since the copy was made, the shell keeps running the old
+# version (with the HUD on top), which is how things break after an upgrade.
+if [[ -f "$SEEDED_MARKER" ]]; then
+    seeded_src=""
+    IFS= read -r seeded_src < "$SEEDED_MARKER" || true
+    if [[ -n "$seeded_src" && -d "$seeded_src" ]]; then
+        diff_excludes=(--exclude='.backup-desktop-hud-*' --exclude='.seeded-from-system'
+                       --exclude='.qmlls.ini' --exclude='shell.json' --exclude='__pycache__'
+                       --exclude='shigurepls.webp' --exclude='konatapls.gif')
+        for f in "$REPO_DIR"/modules/background/*.qml "$REPO_DIR"/scripts/*.py; do
+            diff_excludes+=(--exclude="$(basename "$f")")
+        done
+        # Files that exist only in the copy (the HUD's scripts/, user additions)
+        # are fine; changed files or files only in the package are not.
+        diff_out="$(diff -rq "${diff_excludes[@]}" -- "$seeded_src" "$QS_DIR" 2>/dev/null || true)"
+        if [[ -n "$diff_out" ]] && grep -qvF "Only in $QS_DIR" <<< "$diff_out"; then
+            warn "$QS_DIR is a copy of $seeded_src but no longer matches it"
+            warn "(caelestia-shell was probably upgraded, or the copy was edited)."
+            warn "The shell runs the copy, not the package. To refresh it from the package:"
+            warn "  ./uninstall.sh --remove-seeded-config && ./install.sh"
+        fi
+    fi
+fi
 
 mkdir -p "$(dirname "$BACKUP_RECORD")"
 
@@ -286,7 +349,7 @@ else
         fi
     done
     backup_json "$CAELESTIA_CFG_DIR/shell.json" caelestia-shell.json
-    backup_json "$QS_DIR/shell.json" qs-shell.json
+    backup_json "$HUD_CFG" desktop-hud.json
 fi
 
 # List everything this version installs, so uninstall removes exactly that 
@@ -311,20 +374,20 @@ chmod +x "$QS_DIR"/scripts/*.py
 cp -f "$REPO_DIR"/assets/shigurepls.webp "$REPO_DIR"/assets/konatapls.gif "$QS_DIR/assets/"
 ok "Overlay files installed into $QS_DIR"
 
-mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}"
-if [[ ! -f "${XDG_CONFIG_HOME:-$HOME/.config}/desktop-todo.txt" ]]; then
-    cp "$REPO_DIR/examples/desktop-todo.txt" "${XDG_CONFIG_HOME:-$HOME/.config}/desktop-todo.txt"
-    ok "Created sample ~/.config/desktop-todo.txt"
-fi
-if [[ ! -f "${XDG_CONFIG_HOME:-$HOME/.config}/desktop-agenda.txt" ]]; then
-    cp "$REPO_DIR/examples/desktop-agenda.txt" "${XDG_CONFIG_HOME:-$HOME/.config}/desktop-agenda.txt"
-    ok "Created sample ~/.config/desktop-agenda.txt"
-fi
+# Widgets that older versions installed and this one no longer ships.
+for rel in modules/background/GithubActivity.qml modules/background/DesktopAgenda.qml scripts/github_activity.py; do
+    if [[ -f "$QS_DIR/$rel" && ! -f "$REPO_DIR/$rel" ]]; then
+        rm -f -- "$QS_DIR/$rel"
+        ok "Removed obsolete $rel"
+    fi
+done
 
-info "Updating Caelestia shell configuration..."
-merge_json "$CAELESTIA_CFG_DIR/shell.json" "$AI_MODEL" "$INSTALL_DEPTH"
-merge_json "$QS_DIR/shell.json" "$AI_MODEL" "$INSTALL_DEPTH"
-ok "Merged depthClock settings into shell.json"
+info "Updating Caelestia configuration..."
+merge_config "$CAELESTIA_CFG_DIR/shell.json" "$HUD_CFG" "$AI_MODEL" "$INSTALL_DEPTH"
+ok "Disabled the built-in desktop clock in shell.json"
+ok "Depth clock settings written to $HUD_CFG"
+AI_MODEL="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["depthClock"]["model"])' "$HUD_CFG")"
+GITLAB_HOST="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get("gitlab", {}).get("host", ""))' "$HUD_CFG")"
 
 if (( INSTALL_DEPTH == 1 )); then
     info "Setting up isolated Python environment for Depth Clock ($VENV_DIR)..."
@@ -358,9 +421,10 @@ else
 fi
 
 mkdir -p "${XDG_CACHE_HOME:-$HOME/.cache}/caelestia"
-if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
-    info "Fetching initial GitHub activity cache..."
-    python3 "$QS_DIR/scripts/github_activity.py" || warn "GitHub cache fetch failed (will retry on schedule)"
+if command -v glab >/dev/null 2>&1 && [[ -n "$GITLAB_HOST" ]]; then
+    info "Fetching GitLab To-Do list and activity from $GITLAB_HOST..."
+    python3 "$QS_DIR/scripts/gitlab_hud.py" todos --force || warn "GitLab To-Do fetch failed (will retry on schedule)"
+    python3 "$QS_DIR/scripts/gitlab_hud.py" activity --force || warn "GitLab activity fetch failed (will retry on schedule)"
 fi
 
 if [[ -z "${WAYLAND_DISPLAY:-}" ]]; then
@@ -369,15 +433,33 @@ elif ! command -v caelestia >/dev/null 2>&1; then
     warn "'caelestia' command not found — restart the shell manually once it is available."
 else
     info "Restarting Caelestia shell..."
-    qs -c caelestia kill >/dev/null 2>&1 || true
-    sleep 0.5
-    setsid caelestia shell -d >/dev/null 2>&1 < /dev/null &
-    ok "Caelestia restarted"
+    # Stop every running Caelestia instance by PID. `qs -c caelestia kill` is not
+    # enough: it resolves the config path *now*, so after a packaged config was
+    # copied to $QS_DIR it targets the copy and misses the instance still
+    # running from /etc/xdg, leaving two shells on screen.
+    caelestia_pids() {
+        qs list --all 2>/dev/null | awk '
+            /Process ID:/  { pid = $3 }
+            /Config path:/ { if ($3 ~ /\/quickshell\/caelestia\/shell\.qml$/) print pid }'
+    }
+    for pid in $(caelestia_pids); do
+        qs kill --pid "$pid" >/dev/null 2>&1 || kill -TERM "$pid" 2>/dev/null || true
+    done
+    for _ in {1..25}; do
+        [[ -z "$(caelestia_pids)" ]] && break
+        sleep 0.2
+    done
+    if [[ -n "$(caelestia_pids)" ]]; then
+        warn "Caelestia is still running (PIDs: $(caelestia_pids | tr '\n' ' '))."
+        warn "Not starting a second instance; restart it manually with: caelestia shell -d"
+    else
+        setsid caelestia shell -d >/dev/null 2>&1 < /dev/null &
+        ok "Caelestia restarted"
+    fi
 fi
 
 echo
 ok "Installation complete!"
-echo "   • Todo list : ~/.config/desktop-todo.txt"
-echo "   • Agenda    : ~/.config/desktop-agenda.txt"
-echo "   • Clock cfg : ~/.config/caelestia/shell.json (style, size, model)"
+echo "   • GitLab    : ${GITLAB_HOST:-not configured} (To-Do list + activity, via glab)"
+echo "   • Clock cfg : ~/.config/caelestia/desktop-hud.json (style, size, model)"
 echo "   • Restore   : ./uninstall.sh"

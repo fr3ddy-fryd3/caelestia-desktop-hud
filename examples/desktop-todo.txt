@@ -1,4 +1,0 @@
-x Configure Caelestia Desktop HUD
-Try changing wallpapers for Material You sync
-Add your own tasks in ~/.config/desktop-todo.txt
-Listen to music with synced lyrics

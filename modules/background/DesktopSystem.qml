@@ -16,11 +16,11 @@ Item {
 
     property real cpuPct: 0
     property real ramPct: 0
-    property string ramText: "-- / -- Go"
+    property string ramText: "-- / -- GB"
     property real diskPct: 0
     property real tempC: 0
-    property string netDown: "0 Ko/s"
-    property string netUp: "0 Ko/s"
+    property string netDown: "0 KB/s"
+    property string netUp: "0 KB/s"
     property string uptimeText: "Uptime --"
 
     Process {
@@ -35,8 +35,8 @@ Item {
                     root.ramText = m.ram_text ?? "--";
                     root.diskPct = m.disk ?? 0;
                     root.tempC = m.temp ?? 0;
-                    root.netDown = m.down ?? "0 Ko/s";
-                    root.netUp = m.up ?? "0 Ko/s";
+                    root.netDown = m.down ?? "0 KB/s";
+                    root.netUp = m.up ?? "0 KB/s";
                     root.uptimeText = m.uptime ?? "";
                 } catch (e) {}
             }
@@ -68,7 +68,7 @@ Item {
 
         DesktopSectionHeader {
             Layout.fillWidth: true
-            title: "SYSTÈME"
+            title: "SYSTEM"
         }
 
         ColumnLayout {
@@ -79,8 +79,8 @@ Item {
                 model: [
                     { label: "CPU",    pct: root.cpuPct / 100.0,  val: `${root.cpuPct} %` },
                     { label: "RAM",    pct: root.ramPct / 100.0,  val: root.ramText },
-                    { label: "Disque", pct: root.diskPct / 100.0, val: `${root.diskPct} %` },
-                    { label: "Temp.",  pct: Math.min(1.0, root.tempC / 100.0), val: `${root.tempC} °C` }
+                    { label: "Disk", pct: root.diskPct / 100.0, val: `${root.diskPct} %` },
+                    { label: "Temp",  pct: Math.min(1.0, root.tempC / 100.0), val: `${root.tempC} °C` }
                 ]
 
                 delegate: RowLayout {

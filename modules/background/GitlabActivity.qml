@@ -16,22 +16,22 @@ Item {
     width: 560
     implicitHeight: col.implicitHeight
 
-    readonly property string cacheJsonPath: `${Paths.cache}/github_activity.json`
-    property var ghData: null
-    property bool hasData: ghData !== null
+    readonly property string cacheJsonPath: `${Paths.cache}/gitlab_activity.json`
+    property var glData: null
+    property bool hasData: glData !== null
 
     function relativeTime(isoStr: string): string {
         if (!isoStr) return "";
         const ts = Date.parse(isoStr);
         if (isNaN(ts)) return "";
         const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
-        if (diffSec < 60) return "1 min";
+        if (diffSec < 60) return "now";
         const mins = Math.floor(diffSec / 60);
         if (mins < 60) return `${mins} min`;
         const hrs = Math.floor(mins / 60);
         if (hrs < 24) return `${hrs} h`;
         const days = Math.floor(hrs / 24);
-        if (days < 30) return `${days} j`;
+        if (days < 30) return `${days} d`;
         return `${Math.floor(days / 30)} mo`;
     }
 
@@ -54,21 +54,21 @@ Item {
         onFileChanged: reload()
         onLoaded: {
             try {
-                root.ghData = JSON.parse(text());
+                root.glData = JSON.parse(text());
             } catch (e) {}
         }
     }
 
     Process {
         id: fetchProc
-        command: ["python3", `${Quickshell.shellDir}/scripts/github_activity.py`]
+        command: ["python3", `${Quickshell.shellDir}/scripts/gitlab_hud.py`, "activity"]
         onExited: code => {
             if (code === 0) cacheFile.reload();
         }
     }
 
     Timer {
-        interval: 900000 // 15 min
+        interval: 600000 // 10 min (the script skips the fetch if the cache is fresher)
         repeat: true
         running: true
         triggeredOnStart: true
@@ -85,28 +85,40 @@ Item {
         shadowBlur: 0.45
     }
 
+    // Clicking the header opens the GitLab profile.
+    MouseArea {
+        x: col.x
+        y: col.y
+        width: col.width
+        height: header.height
+        enabled: (root.glData?.profile?.web_url ?? "") !== ""
+        cursorShape: Qt.PointingHandCursor
+        onClicked: Qt.openUrlExternally(root.glData.profile.web_url)
+    }
+
     ColumnLayout {
         id: col
         width: parent.width
         spacing: 0
 
         DesktopSectionHeader {
+            id: header
             Layout.fillWidth: true
-            title: root.ghData?.profile?.login ? `GITHUB · @${root.ghData.profile.login}` : "GITHUB"
+            title: root.glData?.profile?.login ? `GITLAB · @${root.glData.profile.login}` : "GITLAB"
         }
 
-        // Heatmap gauche + stats droite
+        // Heatmap on the left, stats on the right
         RowLayout {
             Layout.fillWidth: true
             spacing: 22
             visible: root.hasData
 
-            // Heatmap 16 colonnes x 7 lignes : cases 16px, arrondi 4px, pas 20px (spacing 4)
+            // Heatmap: 16 columns x 7 rows, 16px cells, 4px radius, 20px pitch (spacing 4)
             Row {
                 spacing: 4
 
                 Repeater {
-                    model: root.ghData?.weeks ?? []
+                    model: root.glData?.weeks ?? []
 
                     delegate: Column {
                         required property var modelData
@@ -136,7 +148,7 @@ Item {
                     spacing: 8
 
                     Text {
-                        text: `${root.ghData?.stats?.total_contributions ?? 0}`
+                        text: `${root.glData?.stats?.total_contributions ?? 0}`
                         color: Colours.palette.m3primary
                         font.family: "Rubik"
                         font.pixelSize: 40
@@ -147,7 +159,7 @@ Item {
 
                     Text {
                         Layout.alignment: Qt.AlignBaseline
-                        text: "contrib. / an"
+                        text: "contributions / year"
                         color: Colours.palette.m3onSurfaceVariant
                         font.family: "Rubik"
                         font.pixelSize: 14
@@ -166,7 +178,7 @@ Item {
                     }
 
                     Text {
-                        text: `Record : ${root.ghData?.stats?.longest_streak ?? 0} jours`
+                        text: `Longest streak: ${root.glData?.stats?.longest_streak ?? 0} days`
                         color: Colours.palette.m3primary
                         font.family: "Rubik"
                         font.pixelSize: 14
@@ -177,9 +189,10 @@ Item {
 
                 Repeater {
                     model: [
-                        { n: `${root.ghData?.profile?.repos ?? 0}`,     lbl: "repos" },
-                        { n: `${root.ghData?.profile?.stars ?? 0}`,     lbl: "étoiles" },
-                        { n: `${root.ghData?.profile?.followers ?? 0}`, lbl: "abonnés" }
+                        { n: `${root.glData?.counts?.projects ?? 0}`,        lbl: "projects" },
+                        { n: `${root.glData?.counts?.open_mrs ?? 0}`,        lbl: "open MRs" },
+                        { n: `${root.glData?.counts?.reviews ?? 0}`,         lbl: "reviews" },
+                        { n: `${root.glData?.counts?.assigned_issues ?? 0}`, lbl: "assigned issues" }
                     ]
 
                     delegate: RowLayout {
@@ -209,12 +222,12 @@ Item {
             }
         }
 
-        // Légende + 4 derniers commits
+        // Caption + latest 4 activity items
         Text {
             Layout.topMargin: 16
             Layout.bottomMargin: 8
             visible: root.hasData
-            text: "Activité récente · 16 semaines"
+            text: "Recent activity"
             color: Colours.palette.m3onSurfaceVariant
             font.family: "Rubik"
             font.pixelSize: 13
@@ -228,7 +241,7 @@ Item {
             visible: root.hasData
 
             Repeater {
-                model: (root.ghData?.activity ?? []).slice(0, 4)
+                model: (root.glData?.activity ?? []).slice(0, 4)
 
                 delegate: RowLayout {
                     required property var modelData
@@ -269,14 +282,14 @@ Item {
             }
         }
 
-        // Ligne du bas
+        // Bottom row
         RowLayout {
             Layout.fillWidth: true
             Layout.topMargin: 12
             visible: root.hasData
 
             Text {
-                text: `${root.ghData?.stats?.commits ?? 0} commits · ${root.ghData?.stats?.prs ?? 0} PRs · ${root.ghData?.stats?.issues ?? 0} issues`
+                text: `${root.glData?.stats?.pushes ?? 0} pushes · ${root.glData?.stats?.mrs ?? 0} MRs · ${root.glData?.stats?.issues ?? 0} issues`
                 color: Colours.palette.m3onSurfaceVariant
                 font.family: "Rubik"
                 font.pixelSize: 13
@@ -287,7 +300,7 @@ Item {
             Item { Layout.fillWidth: true }
 
             Text {
-                text: root.ghData?.fetched_at ? `synchro il y a ${root.relativeTime(root.ghData.fetched_at)}` : ""
+                text: root.glData?.fetched_at ? root.relativeTime(root.glData.fetched_at) === "now" ? "synced just now" : `synced ${root.relativeTime(root.glData.fetched_at)} ago` : ""
                 color: Colours.palette.m3onSurfaceVariant
                 font.family: "Rubik"
                 font.pixelSize: 13

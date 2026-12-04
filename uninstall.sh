@@ -6,6 +6,7 @@ STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
 
 QS_DIR="$CONFIG_HOME/quickshell/caelestia"
 CAELESTIA_CFG_DIR="$CONFIG_HOME/caelestia"
+HUD_CFG="$CAELESTIA_CFG_DIR/desktop-hud.json"
 
 SYSTEMD_USER_DIR="$CONFIG_HOME/systemd/user"
 SERVICE_FILE="$SYSTEMD_USER_DIR/caelestia-depth-preload.service"
@@ -158,7 +159,8 @@ remove_hud_files() {
         DesktopSystem \
         DesktopTodo \
         DesktopWeather \
-        GithubActivity
+        GithubActivity \
+        GitlabActivity
     do
         rm -f -- "$QS_DIR/modules/background/$f.qml" || rc=1
     done
@@ -166,7 +168,9 @@ remove_hud_files() {
     for f in \
         depth_analyse \
         depth_preload \
+        depth_remove \
         github_activity \
+        gitlab_hud \
         sys_metrics
     do
         rm -f -- "$QS_DIR/scripts/$f.py" || rc=1
@@ -256,6 +260,18 @@ restore_json_config() {
     fi
 }
 
+# desktop-hud.json belongs to the HUD: put back a pre-existing copy if the
+# backup has one, otherwise remove it.
+restore_hud_config() {
+    local dest
+    if [[ -f "$BACKUP_DIR/desktop-hud.json" ]]; then
+        dest="$(realpath -m -- "$HUD_CFG")" || return 1
+        cp -f -- "$BACKUP_DIR/desktop-hud.json" "$dest"
+    else
+        rm -f -- "$HUD_CFG"
+    fi
+}
+
 restore_directory() {
     local source="$1"
     local destination="$2"
@@ -317,6 +333,11 @@ restore_backup() {
 
     if ! restore_json_config qs-shell.json "$QS_DIR/shell.json"; then
         warn "Failed to restore Quickshell shell.json."
+        RESTORE_FAILED=1
+    fi
+
+    if ! restore_hud_config; then
+        warn "Failed to restore $HUD_CFG."
         RESTORE_FAILED=1
     fi
 

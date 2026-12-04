@@ -55,7 +55,7 @@ class DepthRemoveTests(unittest.TestCase):
             class SessionOptions:
                 pass
 
-            def new_session(model, sess_options):
+            def new_session(model, sess_opts):
                 created_sessions.append(model)
                 return object()
 
