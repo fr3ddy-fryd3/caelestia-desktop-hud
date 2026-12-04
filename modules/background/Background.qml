@@ -159,9 +159,11 @@ Variants {
 
         AnimatedImage {
             id: danceMascot
+            // bpm: the tempo the animation is drawn at (both dance at ~157 BPM,
+            // measured from their motion), so it can follow the music's tempo.
             readonly property var mascots: [
-                Qt.resolvedUrl("../../assets/shigurepls.webp"),
-                Qt.resolvedUrl("../../assets/konatapls.gif")
+                { source: Qt.resolvedUrl("../../assets/shigurepls.webp"), bpm: 157 },
+                { source: Qt.resolvedUrl("../../assets/konatapls.gif"), bpm: 157 }
             ]
             property int mascotIdx: Math.floor(Math.random() * mascots.length)
 
@@ -178,7 +180,25 @@ Variants {
             visible: nowPlaying.hasTrack
             playing: visible && nowPlaying.isPlaying
             asynchronous: true
-            source: mascots[mascotIdx]
+            source: mascots[mascotIdx].source
+
+            // Playback speed = track BPM / animation BPM, folded by octaves into
+            // ~0.7-1.4x: a slow song gets double-time steps instead of slow motion,
+            // a fast one half-time instead of a frantic loop.
+            speed: {
+                const bpm = nowPlaying.bpm;  // 0 when Caelestia has no beat tracker
+                if (bpm <= 0)
+                    return 1;
+                let ratio = bpm / mascots[mascotIdx].bpm;
+                while (ratio < Math.SQRT1_2)
+                    ratio *= 2;
+                while (ratio >= Math.SQRT2)
+                    ratio /= 2;
+                return ratio;
+            }
+            Behavior on speed {
+                NumberAnimation { duration: 1200; easing.type: Easing.InOutQuad }
+            }
             fillMode: AnimatedImage.PreserveAspectFit
             horizontalAlignment: Image.AlignRight
             verticalAlignment: Image.AlignBottom

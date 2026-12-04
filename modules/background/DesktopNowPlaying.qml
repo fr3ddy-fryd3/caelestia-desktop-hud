@@ -22,6 +22,37 @@ Item {
     readonly property bool hasPlayer: player !== null
     readonly property bool isPlaying: player?.isPlaying ?? false
 
+    // Caelestia's beat tracker only analyses audio while something holds a
+    // ServiceRef to it (otherwise bpm stays at its default 120). Hold one while
+    // music plays, for the Bongo Cat and the dancing mascots. Created dynamically
+    // so a Caelestia without the tracker or ServiceRef just gets no BPM sync
+    // (animations at normal speed) instead of a widget that fails to load.
+    readonly property real bpm: {
+        if (!root.beatRef)  // not analysing: bpm would be the tracker's idle default
+            return 0;
+        const v = Audio.beatTracker?.bpm ?? 0;
+        return v >= 50 && v <= 250 ? v : 0;
+    }
+    property var beatRef: null
+
+    function updateBeatRef(): void {
+        if (root.isPlaying && !root.beatRef && Audio.beatTracker) {
+            try {
+                const ref = Qt.createQmlObject("import Caelestia.Services; ServiceRef {}", root, "beatRef");
+                ref.service = Audio.beatTracker;
+                root.beatRef = ref;
+            } catch (e) {
+                root.beatRef = null;
+            }
+        } else if (!root.isPlaying && root.beatRef) {
+            root.beatRef.destroy();
+            root.beatRef = null;
+        }
+    }
+
+    onIsPlayingChanged: updateBeatRef()
+    Component.onCompleted: updateBeatRef()
+
     readonly property bool hasTrack: {
         if (!hasPlayer) return false;
         const t = (player.trackTitle ?? "").trim();
@@ -50,10 +81,6 @@ Item {
     function seekTo(ratio: real): void {
         if (!root.canSeek) return;
         root.player.position = Math.max(0, Math.min(1, ratio)) * root.player.length;
-    }
-
-    ServiceRef {
-        service: Audio.beatTracker
     }
 
     Timer {
@@ -267,7 +294,10 @@ Item {
                 Layout.alignment: Qt.AlignBottom
                 visible: root.isPlaying
                 playing: root.isPlaying
-                speed: Audio.beatTracker.bpm / Config.general.mediaGifSpeedAdjustment
+                speed: {
+                    const adj = Config.general?.mediaGifSpeedAdjustment ?? 0;
+                    return root.bpm > 0 && adj > 0 ? root.bpm / adj : 1;
+                }
                 source: Paths.absolutePath(Config.paths.mediaGif)
                 asynchronous: true
                 fillMode: AnimatedImage.PreserveAspectFit
