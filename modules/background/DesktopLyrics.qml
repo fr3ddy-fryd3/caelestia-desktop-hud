@@ -13,9 +13,10 @@ Item {
     width: 235
     implicitHeight: col.implicitHeight
 
-    // Workaround for the C++ service: lyricsChanged() is emitted BEFORE m_hasLyrics
-    // is set to true, so a plain binding on Lyrics.hasLyrics can get stuck at false.
-    property bool lyricsReady: Lyrics.hasLyrics || Lyrics.lyrics.length > 0
+    // Lyrics.lyrics is NOT cleared when the next track has no lyrics: it keeps the
+    // previous song's lines while hasLyrics turns false. So hasLyrics decides, and
+    // nothing is shown while a lookup is still running.
+    readonly property bool lyricsReady: !Lyrics.loading && Lyrics.hasLyrics && Lyrics.lyrics.length > 0
 
     function syncLyrics(): void {
         const p = Players.active;
@@ -37,20 +38,9 @@ Item {
             root.lastLyricsRequestAt = Date.now();
             Lyrics.setTrack(p.trackArtist, p.trackTitle, p.trackAlbum, p.length);
         }
-        root.lyricsReady = Lyrics.hasLyrics || Lyrics.lyrics.length > 0;
     }
 
     Component.onCompleted: root.syncLyrics()
-
-    Connections {
-        target: Lyrics
-        function onHasLyricsChanged(): void {
-            root.lyricsReady = Lyrics.hasLyrics || Lyrics.lyrics.length > 0;
-        }
-        function onLyricsChanged(): void {
-            root.lyricsReady = Lyrics.hasLyrics || Lyrics.lyrics.length > 0;
-        }
-    }
 
     Connections {
         target: Players
@@ -91,12 +81,11 @@ Item {
             const key = p ? `${p.trackTitle ?? ""}|${p.trackArtist ?? ""}` : "";
             if (key !== root.lastTrackKey || root.retryDue())
                 root.syncLyrics();
-            root.lyricsReady = Lyrics.hasLyrics || Lyrics.lyrics.length > 0;
             root.activeIdx = Lyrics.indexForTime(p?.position ?? 0);
         }
     }
 
-    readonly property var    lines: Lyrics.lyrics
+    readonly property var    lines: root.lyricsReady ? Lyrics.lyrics : []
     readonly property string prev2:  activeIdx >= 2                ? (lines[activeIdx - 2] ?? "") : ""
     readonly property string prev1:  activeIdx >= 1                ? (lines[activeIdx - 1] ?? "") : ""
     readonly property string cur:    lines.length > 0 && activeIdx >= 0 ? (lines[activeIdx] ?? "·  ·  ·") : "·  ·  ·"
