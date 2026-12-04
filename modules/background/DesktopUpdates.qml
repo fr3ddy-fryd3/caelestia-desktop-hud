@@ -18,6 +18,8 @@ Item {
     width: 430
     implicitHeight: col.implicitHeight
     readonly property bool hasData: root.updData !== null
+    // false: widget disabled in desktop-hud.json, no update checks at all
+    property bool active: true
     visible: root.hasData
 
     readonly property string cachePath: `${Paths.cache}/updates.json`
@@ -81,7 +83,7 @@ Item {
     Timer {
         interval: 30 * 60 * 1000 // the script skips the check if the cache is fresher than 25 min
         repeat: true
-        running: true
+        running: root.active
         triggeredOnStart: true
         onTriggered: root.check(false)
     }
@@ -89,7 +91,7 @@ Item {
     Timer {
         interval: 60000
         repeat: true
-        running: true
+        running: root.active
         onTriggered: root.now = Date.now()
     }
 

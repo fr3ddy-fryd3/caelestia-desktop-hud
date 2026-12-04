@@ -2,12 +2,14 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import Quickshell
+import Quickshell.Io
 import Quickshell.Wayland
 import Caelestia.Config
 import qs.components
 import qs.components.containers
 import qs.components.controls
 import qs.services
+import qs.utils
 
 Variants {
     model: Screens.screens.filter(s => GlobalConfig.forScreen(s.name).background.enabled)
@@ -134,6 +136,35 @@ Variants {
 
             readonly property real vs: height > 0 ? height / 1080 : 1
             readonly property int gap: Math.round(48 * vs)
+
+        // Optional widgets, "widgets" in ~/.config/caelestia/desktop-hud.json
+        // (missing keys = enabled). Nothing is shown until the file is read, so a
+        // disabled widget never flashes in at startup.
+        property bool widgetsLoaded: false
+        property bool showSystem: true
+        property bool showUpdates: true
+
+        function applyWidgets(w: var): void {
+            hud.showSystem = w?.system !== false;
+            hud.showUpdates = w?.updates !== false;
+            hud.widgetsLoaded = true;
+        }
+
+        FileView {
+            path: `${Paths.config}/desktop-hud.json`
+            watchChanges: true
+            printErrors: false
+
+            onFileChanged: reload()
+            onLoaded: {
+                try {
+                    hud.applyWidgets(JSON.parse(text())?.widgets);
+                } catch (e) {
+                    hud.applyWidgets(null);
+                }
+            }
+            onLoadFailed: hud.applyWidgets(null)
+        }
         }
 
         // Left column: weather and to-do stacked from the top, player pinned to the bottom
@@ -226,16 +257,19 @@ Variants {
         // the bottom, system monitor above it
         // Hidden on screens too short for it to fit under the snow button
         DesktopUpdates {
-            visible: hasData && y >= snowButton.y + snowButton.height + 16
+            active: hud.widgetsLoaded && hud.showUpdates
+            visible: active && hasData && y >= snowButton.y + snowButton.height + 16
             anchors.right: parent.right
             anchors.rightMargin: hud.rightMargin
-            anchors.bottom: system.top
+            anchors.bottom: system.visible ? system.top : gitlab.top
             anchors.bottomMargin: Math.round(56 * hud.vs)
         }
 
         DesktopSystem {
             id: system
 
+            active: hud.widgetsLoaded && hud.showSystem
+            visible: active
             anchors.right: parent.right
             anchors.rightMargin: hud.rightMargin
             anchors.bottom: gitlab.top

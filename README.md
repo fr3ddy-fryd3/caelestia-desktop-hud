@@ -20,8 +20,8 @@ Borderless, Material You–synced desktop widgets, an iOS-style AI depth-effect 
   - **Now Playing (`DesktopNowPlaying.qml`)**: MPRIS integration (`Players.active`), round album art, clickable **Previous / Play-Pause / Next / Lyrics toggle** controls, beat-synced **Bongo Cat** when playing, plus **ShigurePls / konataPls** (from 7TV) dancing directly on the *NOW PLAYING* underline and alternating randomly on track change or lyrics toggle. The mascots dance at the track's tempo (Caelestia's beat tracker, which runs only while music plays): each mascot has the BPM its animation is drawn at (`bpm` in `danceMascot.mascots`), and the speed is folded by octaves into ~0.7–1.4× so slow songs get double-time steps instead of slow motion. Without Caelestia's beat tracker, all animations play at normal speed.
 - **Falling Snow (`DesktopSnow.qml`)**: Toggle with the snowflake button in the top-right corner. Two depth layers of flakes drift over the wallpaper and the depth-clock cutout, under the widgets. The state is remembered (`~/.local/state/caelestia/desktop-hud-state.json`) and shared by all monitors; when switched off, the flakes in the air fall out and the particle system stops completely.
 - **Right Column Widgets (`rightMargin=50`)**
-  - **Updates (`DesktopUpdates.qml`)**: Pending updates for the running kernel's package, Caelestia Shell / CLI and Quickshell, plus the total count of repo and AUR updates. Flags `-git` packages with new upstream commits, a Quickshell build older than the installed Qt ("rebuild for Qt x.y"), and a kernel upgraded since boot ("reboot"). Checked every 30 min by `scripts/updates_hud.py` without root (`checkupdates` from `pacman-contrib`, `paru -Qua` / `yay -Qua`); click the header to check now. Arch-based systems only; hidden on screens too short to fit it under the snow button. Track more packages with `"updates": {"packages": ["..."]}` in `desktop-hud.json`.
-  - **System Monitor (`DesktopSystem.qml`)**: CPU, RAM, GPU load (with GPU temperature) and VRAM (AMD via `/sys`, NVIDIA via `nvidia-smi`; a sleeping laptop dGPU is shown as "asleep" and never woken up), Disk, Temperature bars + network throughput (`↓ / ↑`) and uptime, read straight from `/proc` and `/sys` (hottest thermal zone / hwmon sensor; 2s refresh).
+  - **Updates (`DesktopUpdates.qml`, optional)**: Pending updates for the running kernel's package, Caelestia Shell / CLI and Quickshell, plus the total count of repo and AUR updates. Flags `-git` packages with new upstream commits, a Quickshell build older than the installed Qt ("rebuild for Qt x.y"), and a kernel upgraded since boot ("reboot"). Checked every 30 min by `scripts/updates_hud.py` without root (`checkupdates` from `pacman-contrib`, `paru -Qua` / `yay -Qua`); click the header to check now. Arch-based systems only; hidden on screens too short to fit it under the snow button. Track more packages with `"updates": {"packages": ["..."]}` in `desktop-hud.json`.
+  - **System Monitor (`DesktopSystem.qml`, optional)**: CPU, RAM, GPU load (with GPU temperature) and VRAM (AMD via `/sys`, NVIDIA via `nvidia-smi`; a sleeping laptop dGPU is shown as "asleep" and never woken up), Disk, Temperature bars + network throughput (`↓ / ↑`) and uptime, read straight from `/proc` and `/sys` (hottest thermal zone / hwmon sensor; 2s refresh).
   - **GitLab Activity (`GitlabActivity.qml`)**: 16-week contribution heatmap, yearly total, longest streak, projects / open MRs / pending reviews / assigned issues, and recent activity, via `glab api` (events API), refreshed every 10 min with an offline cache (`~/.cache/caelestia/gitlab_activity.json`). Click the header to open your profile.
 
 ---
@@ -99,6 +99,19 @@ Changes apply live. The settings live in their own file because Caelestia 2.5.0 
 - `model`: `"birefnet-general"`, `"u2net"`, `"isnet-anime"`, `"isnet-general-use"`, `"bria-rmbg"`, `"silueta"` (re-run `./install.sh --model <name>` to pre-download a new one, or let the first cutout download it)
 
 Wallpapers previewed in Caelestia's wallpaper picker use an existing cutout if there is one, but never start a new (CPU-heavy) generation; only the wallpaper you actually apply does.
+
+### Optional Widgets (`~/.config/caelestia/desktop-hud.json`)
+
+```json
+{
+  "widgets": {
+    "system": true,
+    "updates": true
+  }
+}
+```
+
+Set a widget to `false` to turn it off; changes apply live. A disabled widget is not just hidden: its polling stops too (`sys_metrics.py` every 2 s for System, the package check every 30 min for Updates). Missing keys mean enabled; the installer adds both as `true` and never overrides your choice. With System off, Updates moves down to sit right above the GitLab activity.
 
 ### GitLab (To Do + Activity)
 

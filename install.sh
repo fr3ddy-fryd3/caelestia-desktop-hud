@@ -155,6 +155,10 @@ if gitlab_host:
 elif gitlab_detected:
     gl.setdefault("host", gitlab_detected)
 
+wg = sub(hud_path, hud, "widgets")
+for key in ("system", "updates"):
+    wg.setdefault(key, True)
+
 if mode == "check":
     sys.exit(0)
 
@@ -393,6 +397,7 @@ ok "Disabled the built-in desktop clock in shell.json"
 ok "Depth clock settings written to $HUD_CFG"
 AI_MODEL="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["depthClock"]["model"])' "$HUD_CFG")"
 GITLAB_HOST="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get("gitlab", {}).get("host", ""))' "$HUD_CFG")"
+UPDATES_ENABLED="$(python3 -c 'import json, sys; print("no" if json.load(open(sys.argv[1])).get("widgets", {}).get("updates") is False else "yes")' "$HUD_CFG")"
 
 if (( INSTALL_DEPTH == 1 )); then
     info "Setting up isolated Python environment for Depth Clock ($VENV_DIR)..."
@@ -432,7 +437,7 @@ if command -v glab >/dev/null 2>&1 && [[ -n "$GITLAB_HOST" ]]; then
     python3 "$QS_DIR/scripts/gitlab_hud.py" activity --force || warn "GitLab activity fetch failed (will retry on schedule)"
 fi
 
-if [[ -d /var/lib/pacman/local ]]; then
+if [[ -d /var/lib/pacman/local && "$UPDATES_ENABLED" == "yes" ]]; then
     info "Checking for package updates..."
     python3 "$QS_DIR/scripts/updates_hud.py" --force || warn "Update check failed (will retry on schedule)"
 fi

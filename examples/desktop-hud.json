@@ -9,5 +9,9 @@
   },
   "gitlab": {
     "host": "gitlab.com"
+  },
+  "widgets": {
+    "system": true,
+    "updates": true
   }
 }

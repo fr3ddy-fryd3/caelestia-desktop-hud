@@ -22,6 +22,8 @@ Item {
     property string netDown: "0 KB/s"
     property string netUp: "0 KB/s"
     property string uptimeText: "Uptime --"
+    // false: widget disabled in desktop-hud.json, no polling at all
+    property bool active: true
     // null: no readable GPU (rows hidden); {asleep: true}: laptop dGPU powered down
     property var gpu: null
 
@@ -49,7 +51,7 @@ Item {
     Timer {
         interval: 2000
         repeat: true
-        running: true
+        running: root.active
         triggeredOnStart: true
         onTriggered: {
             if (!metricsProc.running) metricsProc.running = true;
