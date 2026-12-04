@@ -204,7 +204,18 @@ Variants {
 
         // Right column, pinned to the bottom like Now Playing: GitLab activity at
         // the bottom, system monitor above it
+        // Hidden on screens too short for it to fit under the snow button
+        DesktopUpdates {
+            visible: hasData && y >= snowButton.y + snowButton.height + 16
+            anchors.right: parent.right
+            anchors.rightMargin: hud.rightMargin
+            anchors.bottom: system.top
+            anchors.bottomMargin: Math.round(56 * hud.vs)
+        }
+
         DesktopSystem {
+            id: system
+
             anchors.right: parent.right
             anchors.rightMargin: hud.rightMargin
             anchors.bottom: gitlab.top
@@ -319,6 +330,8 @@ Variants {
         // Snow on/off, top-right corner. Caelestia's own IconButton, so the icon is
         // centred the way Material Symbols need and it matches the shell's toggles.
         IconButton {
+            id: snowButton
+
             anchors.right: parent.right
             anchors.rightMargin: hud.rightMargin
             y: hud.topY

@@ -22,6 +22,8 @@ Item {
     property string netDown: "0 KB/s"
     property string netUp: "0 KB/s"
     property string uptimeText: "Uptime --"
+    // null: no readable GPU (rows hidden); {asleep: true}: laptop dGPU powered down
+    property var gpu: null
 
     Process {
         id: metricsProc
@@ -38,6 +40,7 @@ Item {
                     root.netDown = m.down ?? "0 KB/s";
                     root.netUp = m.up ?? "0 KB/s";
                     root.uptimeText = m.uptime ?? "";
+                    root.gpu = m.gpu ?? null;
                 } catch (e) {}
             }
         }
@@ -76,12 +79,23 @@ Item {
             spacing: 11
 
             Repeater {
-                model: [
-                    { label: "CPU",    pct: root.cpuPct / 100.0,  val: `${root.cpuPct} %` },
-                    { label: "RAM",    pct: root.ramPct / 100.0,  val: root.ramText },
-                    { label: "Disk", pct: root.diskPct / 100.0, val: `${root.diskPct} %` },
-                    { label: "Temp",  pct: Math.min(1.0, root.tempC / 100.0), val: `${root.tempC} °C` }
-                ]
+                model: {
+                    const rows = [
+                        { label: "CPU", pct: root.cpuPct / 100.0, val: `${root.cpuPct} %` },
+                        { label: "RAM", pct: root.ramPct / 100.0, val: root.ramText }
+                    ];
+                    const g = root.gpu;
+                    if (g?.asleep) {
+                        rows.push({ label: "GPU", pct: 0, val: "asleep" });
+                    } else if (g) {
+                        rows.push({ label: "GPU", pct: g.busy / 100.0,
+                                    val: g.temp !== null && g.temp !== undefined ? `${g.busy} % · ${g.temp}°` : `${g.busy} %` });
+                        rows.push({ label: "VRAM", pct: g.vram_pct / 100.0, val: g.vram_text });
+                    }
+                    rows.push({ label: "Disk", pct: root.diskPct / 100.0, val: `${root.diskPct} %` });
+                    rows.push({ label: "Temp", pct: Math.min(1.0, root.tempC / 100.0), val: `${root.tempC} °C` });
+                    return rows;
+                }
 
                 delegate: RowLayout {
                     required property var modelData
@@ -114,7 +128,7 @@ Item {
                     }
 
                     Text {
-                        Layout.preferredWidth: 84
+                        Layout.preferredWidth: 96
                         horizontalAlignment: Text.AlignRight
                         text: modelData.val
                         color: Colours.palette.m3onSurface

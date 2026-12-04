@@ -3,6 +3,7 @@ import glob
 import json
 import os
 import shutil
+import subprocess
 import time
 
 # Previous sample (for CPU / network deltas). Kept in the per-user runtime dir:
@@ -79,6 +80,79 @@ def read_temp():
     return best if best is not None else 0.0
 
 
+def _read(path, default=None):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return default
+
+
+def _gpu_cards():
+    """DRM cards driven by amdgpu or nvidia, discrete ones first.
+
+    On hybrid laptops the iGPU is the boot VGA device, so a card without
+    boot_vga=1 is taken to be the discrete one.
+    """
+    cards = []
+    for card in glob.glob("/sys/class/drm/card[0-9]*"):
+        if "-" in os.path.basename(card):  # connectors (card1-eDP-1, ...)
+            continue
+        dev = os.path.join(card, "device")
+        driver = os.path.basename(os.path.realpath(os.path.join(dev, "driver")))
+        if driver not in ("amdgpu", "nvidia"):
+            continue
+        cards.append((_read(os.path.join(dev, "boot_vga")) == "1", driver, dev))
+    cards.sort(key=lambda c: c[0])
+    return cards
+
+
+def read_gpu():
+    """Load and VRAM of the main GPU, or None when it can't be read.
+
+    A runtime-suspended GPU (a sleeping laptop dGPU) is not touched: reading
+    its counters or running nvidia-smi would wake it up and drain the battery.
+    """
+    cards = _gpu_cards()
+    if not cards:
+        return None
+    _, driver, dev = cards[0]
+    if _read(os.path.join(dev, "power", "runtime_status")) == "suspended":
+        return {"asleep": True}
+
+    if driver == "amdgpu":
+        busy = _read(os.path.join(dev, "gpu_busy_percent"))
+        used = _read(os.path.join(dev, "mem_info_vram_used"))
+        total = _read(os.path.join(dev, "mem_info_vram_total"))
+        if busy is None or used is None or not total:
+            return None
+        temp = None
+        for t in glob.glob(os.path.join(dev, "hwmon", "hwmon*", "temp1_input")):
+            val = _read(t)
+            if val:
+                temp = int(val) / 1000.0
+                break
+        return {
+            "busy": int(busy),
+            "vram_used": int(used) / 1024 ** 3,
+            "vram_total": int(total) / 1024 ** 3,
+            "temp": temp,
+        }
+
+    if shutil.which("nvidia-smi"):
+        try:
+            out = subprocess.run(
+                ["nvidia-smi", "--query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu",
+                 "--format=csv,noheader,nounits"],
+                capture_output=True, text=True, timeout=3,
+            ).stdout.splitlines()[0]
+            busy, used, total, temp = (float(x) for x in out.split(","))
+            return {"busy": int(busy), "vram_used": used / 1024, "vram_total": total / 1024, "temp": temp}
+        except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+            return None
+    return None
+
+
 def read_uptime():
     with open("/proc/uptime") as f:
         sec = int(float(f.read().split()[0]))
@@ -132,6 +206,14 @@ def main():
     ram_pct, ram_used, ram_tot = read_ram()
     disk_pct = read_disk()
     temp = read_temp()
+    gpu = read_gpu()
+    if gpu and not gpu.get("asleep"):
+        gpu = {
+            "busy": gpu["busy"],
+            "vram_pct": round(gpu["vram_used"] / gpu["vram_total"] * 100.0, 1) if gpu["vram_total"] else 0,
+            "vram_text": f"{gpu['vram_used']:.1f} / {gpu['vram_total']:.0f} GB",
+            "temp": round(gpu["temp"]) if gpu.get("temp") is not None else None,
+        }
 
     print(json.dumps({
         "cpu": round(cpu_pct),
@@ -142,6 +224,7 @@ def main():
         "down": fmt_rate(rx_rate),
         "up": fmt_rate(tx_rate),
         "uptime": read_uptime(),
+        "gpu": gpu,
     }))
 
 

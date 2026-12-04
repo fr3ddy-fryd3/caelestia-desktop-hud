@@ -159,6 +159,7 @@ remove_hud_files() {
         DesktopSnow \
         DesktopSystem \
         DesktopTodo \
+        DesktopUpdates \
         DesktopWeather \
         GithubActivity \
         GitlabActivity
@@ -172,7 +173,8 @@ remove_hud_files() {
         depth_remove \
         github_activity \
         gitlab_hud \
-        sys_metrics
+        sys_metrics \
+        updates_hud
     do
         rm -f -- "$QS_DIR/scripts/$f.py" || rc=1
     done

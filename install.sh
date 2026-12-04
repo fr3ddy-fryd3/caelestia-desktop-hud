@@ -257,6 +257,11 @@ if command -v glab >/dev/null 2>&1; then
 else
     warn "'glab' (GitLab CLI) not found — the To-Do and GitLab widgets need it ('glab auth login')."
 fi
+
+# Updates widget: checkupdates (pacman-contrib) for repo packages, paru/yay for AUR.
+if [[ -d /var/lib/pacman/local ]] && ! command -v checkupdates >/dev/null 2>&1; then
+    warn "'checkupdates' not found — install pacman-contrib for the Updates widget."
+fi
 if command -v fc-list >/dev/null 2>&1; then
     fc-list : family | grep -qi "Rubik" || warn "Font 'Rubik' not found — install ttf-rubik (or google-fonts) for exact typography."
 fi
@@ -425,6 +430,11 @@ if command -v glab >/dev/null 2>&1 && [[ -n "$GITLAB_HOST" ]]; then
     info "Fetching GitLab To-Do list and activity from $GITLAB_HOST..."
     python3 "$QS_DIR/scripts/gitlab_hud.py" todos --force || warn "GitLab To-Do fetch failed (will retry on schedule)"
     python3 "$QS_DIR/scripts/gitlab_hud.py" activity --force || warn "GitLab activity fetch failed (will retry on schedule)"
+fi
+
+if [[ -d /var/lib/pacman/local ]]; then
+    info "Checking for package updates..."
+    python3 "$QS_DIR/scripts/updates_hud.py" --force || warn "Update check failed (will retry on schedule)"
 fi
 
 if [[ -z "${WAYLAND_DISPLAY:-}" ]]; then

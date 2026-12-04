@@ -20,7 +20,8 @@ Borderless, Material You–synced desktop widgets, an iOS-style AI depth-effect 
   - **Now Playing (`DesktopNowPlaying.qml`)**: MPRIS integration (`Players.active`), round album art, clickable **Previous / Play-Pause / Next / Lyrics toggle** controls, beat-synced **Bongo Cat** when playing, plus **ShigurePls / konataPls** (from 7TV) dancing directly on the *NOW PLAYING* underline and alternating randomly on track change or lyrics toggle.
 - **Falling Snow (`DesktopSnow.qml`)**: Toggle with the snowflake button in the top-right corner. Two depth layers of flakes drift over the wallpaper and the depth-clock cutout, under the widgets. The state is remembered (`~/.local/state/caelestia/desktop-hud-state.json`) and shared by all monitors; when switched off, the flakes in the air fall out and the particle system stops completely.
 - **Right Column Widgets (`rightMargin=50`)**
-  - **System Monitor (`DesktopSystem.qml`)**: CPU, RAM, Disk, Temperature bars + network throughput (`↓ / ↑`) and uptime, read straight from `/proc` and `/sys` (hottest thermal zone / hwmon sensor; 2s refresh).
+  - **Updates (`DesktopUpdates.qml`)**: Pending updates for the running kernel's package, Caelestia Shell / CLI and Quickshell, plus the total count of repo and AUR updates. Flags `-git` packages with new upstream commits, a Quickshell build older than the installed Qt ("rebuild for Qt x.y"), and a kernel upgraded since boot ("reboot"). Checked every 30 min by `scripts/updates_hud.py` without root (`checkupdates` from `pacman-contrib`, `paru -Qua` / `yay -Qua`); click the header to check now. Arch-based systems only; hidden on screens too short to fit it under the snow button. Track more packages with `"updates": {"packages": ["..."]}` in `desktop-hud.json`.
+  - **System Monitor (`DesktopSystem.qml`)**: CPU, RAM, GPU load (with GPU temperature) and VRAM (AMD via `/sys`, NVIDIA via `nvidia-smi`; a sleeping laptop dGPU is shown as "asleep" and never woken up), Disk, Temperature bars + network throughput (`↓ / ↑`) and uptime, read straight from `/proc` and `/sys` (hottest thermal zone / hwmon sensor; 2s refresh).
   - **GitLab Activity (`GitlabActivity.qml`)**: 16-week contribution heatmap, yearly total, longest streak, projects / open MRs / pending reviews / assigned issues, and recent activity, via `glab api` (events API), refreshed every 10 min with an offline cache (`~/.cache/caelestia/gitlab_activity.json`). Click the header to open your profile.
 
 ---
@@ -29,6 +30,7 @@ Borderless, Material You–synced desktop widgets, an iOS-style AI depth-effect 
 
 - Working **[Caelestia Shell](https://github.com/caelestia-dots/shell)** **2.5.0** install — either the `caelestia-shell` package (`/etc/xdg/quickshell/caelestia`) or a user copy at `~/.config/quickshell/caelestia`
 - `quickshell`, `python3`, `curl`
+- `pacman-contrib` (`checkupdates`) and `paru` or `yay` for the Updates widget
 - **Recommended:**
   - `ttf-rubik` (or Rubik font installed)
   - `glab` ([GitLab CLI](https://gitlab.com/gitlab-org/cli)) authenticated via `glab auth login` (for the To Do and GitLab widgets)
