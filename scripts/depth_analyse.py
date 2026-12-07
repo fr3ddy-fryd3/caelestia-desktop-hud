@@ -1,7 +1,14 @@
 #!/usr/bin/env python3
 """
-depth_analyse.py — Analyse the alpha channel of a PNG cutout produced by rembg.
-Computes the subject's bounding box and topmost point to position the clock.
+depth_analyse.py — Analyse a PNG cutout produced by rembg (and its wallpaper).
+
+    depth_analyse.py <cutout.png> <analysis.json> [wallpaper]
+
+Computes the subject's bounding box and topmost point, and (version 2) a coarse
+grid of the image for the shell to place the clock with the clock's real size and
+the screen's crop: per cell, how much of it the subject covers, the wallpaper's
+mean relative luminance and its luminance spread (texture, detail). Without the
+wallpaper the luminance is unknown and the grid holds the subject coverage only.
 """
 import sys
 import json
@@ -9,9 +16,44 @@ import os
 from PIL import Image
 import numpy as np
 
+VERSION = 2
+GRID_W = 128
 
-def analyze_cutout(image_path: str, output_path: str):
+
+def srgb_to_linear(c: np.ndarray) -> np.ndarray:
+    return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+
+
+def hexbytes(values: np.ndarray) -> str:
+    return np.clip(np.round(values), 0, 255).astype(np.uint8).tobytes().hex()
+
+
+def make_grid(alpha: np.ndarray, wallpaper_path: str | None) -> dict:
+    h, w = alpha.shape
+    gw = GRID_W
+    gh = max(8, int(round(gw * h / max(1, w))))
+    cov = np.asarray(Image.fromarray(((alpha > 80) * 255).astype(np.uint8)).resize((gw, gh), Image.Resampling.BOX), dtype=np.float32)
+    grid = {"w": gw, "h": gh, "alpha": hexbytes(cov)}
+    if wallpaper_path and os.path.isfile(wallpaper_path):
+        with Image.open(wallpaper_path) as wall:
+            wall.seek(0)
+            rgb = np.asarray(wall.convert("RGB").resize((w, h), Image.Resampling.BILINEAR), dtype=np.float32) / 255.0
+        lum = srgb_to_linear(rgb) @ np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
+        # Perceptual lightness spread: luminance is too compressed in the darks.
+        light = np.cbrt(lum)
+        def box(arr):
+            return np.asarray(Image.fromarray(arr.astype(np.float32), "F").resize((gw, gh), Image.Resampling.BOX), dtype=np.float32)
+        mean_lum = box(lum)
+        mean_l = box(light)
+        spread = np.sqrt(np.maximum(box(light * light) - mean_l * mean_l, 0))
+        grid["lum"] = hexbytes(mean_lum * 255)
+        grid["spread"] = hexbytes(np.clip(spread * 4, 0, 1) * 255)  # 0.25 lightness std = max
+    return grid
+
+
+def analyze_cutout(image_path: str, output_path: str, wallpaper_path: str | None = None):
     result = {
+        "version": VERSION,
         "valid": False,
         "image_width": 0,
         "image_height": 0,
@@ -90,6 +132,8 @@ def analyze_cutout(image_path: str, output_path: str):
             if smart_pos is not None:
                 result["smart_center_x"], result["smart_center_y"] = smart_pos
 
+            result["grid"] = make_grid(alpha, wallpaper_path)
+
     except Exception as e:
         sys.stderr.write(f"Error analyzing {image_path}: {e}\n")
         result["valid"] = False
@@ -158,6 +202,6 @@ def write_json(path: str, data: dict):
 
 if __name__ == "__main__":
     if len(sys.argv) < 3:
-        print("Usage: depth_analyse.py <input_png> <output_json>")
+        print("Usage: depth_analyse.py <input_png> <output_json> [wallpaper]")
         sys.exit(1)
-    analyze_cutout(sys.argv[1], sys.argv[2])
+    analyze_cutout(sys.argv[1], sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None)

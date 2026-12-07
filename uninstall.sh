@@ -169,6 +169,7 @@ remove_hud_files() {
 
     for f in \
         depth_analyse \
+        depth_plate \
         depth_preload \
         depth_remove \
         github_activity \

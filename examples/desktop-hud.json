@@ -5,7 +5,8 @@
     "mode": "auto",
     "style": "ios",
     "size": "mini",
-    "model": "birefnet-general"
+    "model": "birefnet-general",
+    "pregenerate": true
   },
   "gitlab": {
     "host": "gitlab.com"
@@ -13,5 +14,17 @@
   "widgets": {
     "system": true,
     "updates": true
+  },
+  "parallax": {
+    "enabled": true,
+    "cursor": true,
+    "workspaces": true,
+    "strength": 1.0,
+    "layers": {
+      "wallpaper": true,
+      "subject": true,
+      "clock": false,
+      "snow": true
+    }
   }
 }

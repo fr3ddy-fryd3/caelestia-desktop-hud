@@ -37,20 +37,212 @@ Variants {
             component: win
         }
 
+        // Parallax: every layer moves by (its depth) x (ox, oy). Wallpaper 0.3,
+        // far snow 0.5, clock 0.6, cut-out subject 1.0, near snow 1.4; the widgets
+        // stay put. Driven by the cursor and by a short sway when this monitor
+        // switches workspace. "parallax" in ~/.config/caelestia/desktop-hud.json.
+        Item {
+            id: parallax
+
+            visible: false
+
+            property bool enabled: false
+            property bool followCursor: true
+            property bool workspaces: true
+            property real strength: 1
+
+            property real cursorX: 0  // -1 .. 1
+            property real cursorY: 0
+            property real kick: 0     // workspace sway, -1 .. 1
+
+            // Which layers take part ("layers" in the config); a layer that doesn't
+            // stays put like the widgets.
+            property bool moveWallpaper: true
+            property bool moveSubject: true
+            property bool moveClock: false
+            property bool moveSnow: true
+
+            readonly property real bgDepth: moveWallpaper ? 0.3 : 0
+            readonly property real farSnowDepth: moveSnow ? 0.5 : 0
+            readonly property real nearSnowDepth: moveSnow ? 1.4 : 0
+            readonly property real amp: 24 * hud.vs * Math.max(0, Math.min(3, strength))
+            readonly property real maxOffset: amp * 1.3
+            readonly property real targetX: enabled ? Math.max(-maxOffset, Math.min(maxOffset, (-cursorX + kick) * amp)) : 0
+            readonly property real targetY: enabled ? Math.max(-maxOffset, Math.min(maxOffset, -cursorY * amp * 0.6)) : 0
+
+            // Smoothed offset of a depth-1.0 layer: eased towards the target once per
+            // rendered frame (frame-rate independent), idle once it gets there.
+            property real ox: 0
+            property real oy: 0
+
+            onTargetXChanged: easing.start()
+            onTargetYChanged: easing.start()
+
+            FrameAnimation {
+                id: easing
+
+                onTriggered: {
+                    const k = 1 - Math.exp(-Math.min(frameTime, 0.1) * 7);
+                    const dx = parallax.targetX - parallax.ox;
+                    const dy = parallax.targetY - parallax.oy;
+                    if (Math.abs(dx) < 0.05 && Math.abs(dy) < 0.05) {
+                        parallax.ox = parallax.targetX;
+                        parallax.oy = parallax.targetY;
+                        stop();
+                        return;
+                    }
+                    parallax.ox += dx * k;
+                    parallax.oy += dy * k;
+                }
+            }
+
+            // The desktop of this monitor is visible: no windows on its workspace and
+            // no special workspace open (same test as Caelestia's edge gestures).
+            readonly property var monitor: Hypr.monitorFor(win.modelData)
+            readonly property bool desktopVisible: !(monitor?.lastIpcObject?.specialWorkspace?.name)
+                && !((monitor?.activeWorkspace?.lastIpcObject?.windows ?? 0) > 0)
+
+            // Cursor position straight from Hyprland (its request socket, no process
+            // per query): the background itself doesn't see the cursor over the bar,
+            // panels or the edge-gesture band. Polled only while the desktop is visible.
+            readonly property string hyprSocket: {
+                const sig = Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE");
+                const dir = Quickshell.env("XDG_RUNTIME_DIR");
+                return sig && dir ? `${dir}/hypr/${sig}/.socket.sock` : "";
+            }
+
+            Socket {
+                id: cursorSocket
+
+                path: parallax.hyprSocket
+                onConnectionStateChanged: {
+                    if (connected) {
+                        write("j/cursorpos");
+                        flush();
+                    }
+                }
+                parser: SplitParser {
+                    splitMarker: "}"
+                    onRead: data => {
+                        // Close from our side before Hyprland does, so Quickshell
+                        // doesn't log a "peer closed" warning for every query.
+                        cursorSocket.connected = false;
+                        try {
+                            const pos = JSON.parse(data + "}");
+                            parallax.setCursor(pos.x, pos.y);
+                        } catch (e) {}
+                    }
+                }
+            }
+
+            // 30 Hz while the cursor moves (the easing is slower than that anyway),
+            // ~8 Hz once it has been still for a moment.
+            property int stillReads: 0
+
+            Timer {
+                interval: parallax.stillReads > 15 ? 120 : 33
+                repeat: true
+                running: parallax.enabled && parallax.followCursor && parallax.desktopVisible && parallax.hyprSocket !== ""
+                onTriggered: {
+                    if (!cursorSocket.connected)
+                        cursorSocket.connected = true;  // Hyprland answers and closes
+                }
+            }
+
+            // Global (layout) coordinates -> -1 .. 1 on this monitor; a cursor on
+            // another monitor leaves the scene where it is.
+            function setCursor(gx: real, gy: real): void {
+                const sc = win.modelData;
+                if (sc.width <= 0 || sc.height <= 0)
+                    return;
+                const lx = gx - sc.x;
+                const ly = gy - sc.y;
+                if (lx < 0 || ly < 0 || lx > sc.width || ly > sc.height) {
+                    stillReads++;
+                    return;
+                }
+                const nx = lx / sc.width * 2 - 1;
+                const ny = ly / sc.height * 2 - 1;
+                stillReads = (nx === cursorX && ny === cursorY) ? stillReads + 1 : 0;
+                cursorX = nx;
+                cursorY = ny;
+            }
+
+            // The wallpaper (and the subject, to stay aligned with it) is enlarged
+            // just enough that its edges never come into view.
+            readonly property real scale: enabled && bgDepth > 0
+                ? 1 + 2 * (bgDepth * maxOffset * 1.15 + 2) / Math.max(1, Math.min(win.width, win.height))
+                : 1
+
+            onFollowCursorChanged: if (!followCursor) { cursorX = 0; cursorY = 0; }
+
+            readonly property int wsId: Hypr.monitorFor(win.modelData)?.activeWorkspace?.id ?? 0
+            property int lastWsId: 0
+            onWsIdChanged: {
+                if (enabled && workspaces && lastWsId > 0 && wsId > 0 && wsId !== lastWsId) {
+                    // Moving to a workspace on the right slides the scene left, then back.
+                    kickAnim.dir = wsId > lastWsId ? -1 : 1;
+                    kickAnim.restart();
+                }
+                lastWsId = wsId;
+            }
+
+            SequentialAnimation {
+                id: kickAnim
+
+                property real dir: 0
+
+                NumberAnimation { target: parallax; property: "kick"; to: kickAnim.dir; duration: 220; easing.type: Easing.OutCubic }
+                NumberAnimation { target: parallax; property: "kick"; to: 0; duration: 1100; easing.type: Easing.InOutCubic }
+            }
+        }
+
         Item {
             id: behindClock
 
             anchors.fill: parent
 
-            Loader {
-                id: wallpaper
-
-                asynchronous: true
+            Item {
+                id: bgLayer
 
                 anchors.fill: parent
-                active: Config.background.wallpaperEnabled
+                transform: [
+                    Scale {
+                        origin.x: bgLayer.width / 2
+                        origin.y: bgLayer.height / 2
+                        xScale: parallax.scale
+                        yScale: parallax.scale
+                    },
+                    Translate {
+                        x: parallax.ox * parallax.bgDepth
+                        y: parallax.oy * parallax.bgDepth
+                    }
+                ]
 
-                sourceComponent: Wallpaper {}
+                Loader {
+                    id: wallpaper
+
+                    asynchronous: true
+
+                    anchors.fill: parent
+                    active: Config.background.wallpaperEnabled
+
+                    sourceComponent: Wallpaper {}
+                }
+
+                // The wallpaper with the subject painted over (only that area is
+                // opaque), so the subject can move on its own without a ghost.
+                Image {
+                    id: plateImage
+
+                    anchors.fill: parent
+                    visible: depthClock.plateVisible && status === Image.Ready
+                    fillMode: Image.PreserveAspectCrop
+                    asynchronous: true
+                    cache: false
+                    source: depthClock.plateVisible ? `file://${depthClock.platePath}` : ""
+                    sourceSize: (width > 100 && height > 100) ? Qt.size(width * ((QsWindow.window as QsWindow)?.devicePixelRatio ?? 1), height * ((QsWindow.window as QsWindow)?.devicePixelRatio ?? 1)) : undefined
+                }
             }
 
             Visualiser {
@@ -86,6 +278,18 @@ Variants {
             }
         }
 
+        // Far snow: behind the clock and the cut-out subject
+        DesktopSnow {
+            id: farSnow
+
+            anchors.fill: parent
+            layerName: "far"
+            transform: Translate {
+                x: parallax.ox * parallax.farSnowDepth
+                y: parallax.oy * parallax.farSnowDepth
+            }
+        }
+
         DepthClock {
             id: depthClock
 
@@ -93,13 +297,51 @@ Variants {
             screen: win.screen
             wallpaperPath: Wallpapers.current
             previewing: Wallpapers.showPreview
+
+            // The plate is only needed when the subject moves apart from the wallpaper.
+            parallaxEnabled: parallax.enabled && parallax.moveSubject
+            parallaxX: parallax.ox
+            parallaxY: parallax.oy
+            parallaxScale: parallax.scale
+            clockMoves: parallax.moveClock
+            // The clock keeps clear of the frame and of every visible widget.
+            avoidLeft: hud.leftX
+            avoidRight: hud.rightMargin
+            avoidTop: hud.topY
+            avoidBottom: hud.bottomMargin
+            // Each widget column counts as one block (top to bottom of its widgets),
+            // so the clock never sits between widgets and doesn't move when a list grows.
+            avoidRects: {
+                const pad = Math.round(hud.gap / 2);
+                const block = items => {
+                    const vis = items.filter(i => i && i.visible && i.width > 0 && i.height > 0);
+                    if (vis.length === 0)
+                        return null;
+                    const x0 = Math.min(...vis.map(i => i.x)), y0 = Math.min(...vis.map(i => i.y));
+                    const x1 = Math.max(...vis.map(i => i.x + i.width)), y1 = Math.max(...vis.map(i => i.y + i.height));
+                    return { x: x0 - pad, y: y0 - pad, w: x1 - x0 + 2 * pad, h: y1 - y0 + 2 * pad };
+                };
+                return [
+                    block([weather, todo, desktopLyrics, nowPlaying, danceMascot]),
+                    block([updates, system, gitlab]),
+                    block([snowButton])
+                ].filter(r => r !== null);
+            }
+            // Until the plate is shown the subject is still in the wallpaper, so the
+            // cut-out moves with it; then it eases to its own depth.
+            subjectDepth: plateImage.visible ? 1 : parallax.bgDepth
         }
 
-        // Falling snow: above the wallpaper and the depth cutout, below the widgets
+        // Near snow: in front of the subject, below the widgets
         DesktopSnow {
             id: snow
 
             anchors.fill: parent
+            layerName: "near"
+            transform: Translate {
+                x: parallax.ox * parallax.nearSnowDepth
+                y: parallax.oy * parallax.nearSnowDepth
+            }
         }
 
         // Layout metrics. Widgets keep the same visible distance (`margin`) from
@@ -144,10 +386,22 @@ Variants {
         property bool showSystem: true
         property bool showUpdates: true
 
-        function applyWidgets(w: var): void {
+        function applyHudConfig(cfg: var): void {
+            const w = cfg?.widgets;
             hud.showSystem = w?.system !== false;
             hud.showUpdates = w?.updates !== false;
             hud.widgetsLoaded = true;
+
+            const p = cfg?.parallax;
+            parallax.enabled = p?.enabled !== false;
+            parallax.followCursor = p?.cursor !== false;
+            parallax.workspaces = p?.workspaces !== false;
+            parallax.strength = typeof p?.strength === "number" ? p.strength : 1;
+            const l = p?.layers;
+            parallax.moveWallpaper = l?.wallpaper !== false;
+            parallax.moveSubject = l?.subject !== false;
+            parallax.moveClock = l?.clock === true;
+            parallax.moveSnow = l?.snow !== false;
         }
 
         FileView {
@@ -158,12 +412,12 @@ Variants {
             onFileChanged: reload()
             onLoaded: {
                 try {
-                    hud.applyWidgets(JSON.parse(text())?.widgets);
+                    hud.applyHudConfig(JSON.parse(text()));
                 } catch (e) {
-                    hud.applyWidgets(null);
+                    hud.applyHudConfig(null);
                 }
             }
-            onLoadFailed: hud.applyWidgets(null)
+            onLoadFailed: hud.applyHudConfig(null)
         }
         }
 
@@ -175,6 +429,7 @@ Variants {
         }
 
         DesktopTodo {
+            id: todo
             x: hud.leftX
             anchors.top: weather.bottom
             anchors.topMargin: hud.gap
@@ -257,6 +512,7 @@ Variants {
         // the bottom, system monitor above it
         // Hidden on screens too short for it to fit under the snow button
         DesktopUpdates {
+            id: updates
             active: hud.widgetsLoaded && hud.showUpdates
             visible: active && hasData && y >= snowButton.y + snowButton.height + 16
             anchors.right: parent.right

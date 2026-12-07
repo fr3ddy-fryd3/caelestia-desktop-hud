@@ -6,11 +6,18 @@ import Quickshell
 import Quickshell.Io
 import qs.utils
 
-// Falling snow over the wallpaper (and the depth-clock cutout), under the widgets.
+// Falling snow in two depth layers: small slow "far" flakes and bigger faster
+// "near" ones. Background.qml uses two instances, the far layer behind the
+// depth-clock subject and the near layer in front of it.
 // The on/off state lives in $XDG_STATE_HOME/caelestia/desktop-hud-state.json, so it
-// survives restarts and every monitor follows the same toggle.
+// survives restarts and every monitor and layer follows the same toggle.
 Item {
     id: root
+
+    // "far", "near" or "both"
+    property string layerName: "both"
+    readonly property bool hasFar: root.layerName !== "near"
+    readonly property bool hasNear: root.layerName !== "far"
 
     property bool snowing: false
     // Emitters run while snowing; the particle system keeps running a bit longer so
@@ -78,7 +85,7 @@ Item {
     Emitter {
         system: particles
         group: "far"
-        enabled: root.active
+        enabled: root.active && root.hasFar
         x: -50
         y: -20
         width: root.width + 100
@@ -99,7 +106,7 @@ Item {
     Emitter {
         system: particles
         group: "near"
-        enabled: root.active
+        enabled: root.active && root.hasNear
         x: -50
         y: -30
         width: root.width + 100

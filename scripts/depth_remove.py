@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Generate a cutout and its placement analysis in a serialized worker process."""
 import fcntl
+import json
 import os
 import subprocess
 import sys
@@ -42,6 +43,18 @@ def process_image(model: str, input_path: str, output_path: str) -> None:
             os.remove(temporary_path)
 
 
+ANALYSIS_VERSION = 2  # depth_analyse.py VERSION
+
+
+def analysis_outdated(path: str) -> bool:
+    """Missing, or made by an older depth_analyse.py (redone: it takes a second)."""
+    try:
+        with open(path, "r") as f:
+            return int(json.load(f).get("version", 1)) < ANALYSIS_VERSION
+    except (OSError, ValueError, AttributeError, TypeError):
+        return True
+
+
 def process_wallpaper(model: str, input_path: str, output_path: str, analysis_path: str) -> None:
     if not os.path.isfile(output_path):
         subprocess.run(
@@ -50,11 +63,11 @@ def process_wallpaper(model: str, input_path: str, output_path: str, analysis_pa
             check=True,
         )
 
-    if not os.path.isfile(analysis_path):
+    if analysis_outdated(analysis_path):
         analysis_script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "depth_analyse.py")
         subprocess.run(
-            [sys.executable, analysis_script, output_path, analysis_path],
-            timeout=30,
+            [sys.executable, analysis_script, output_path, analysis_path, input_path],
+            timeout=60,
             check=True,
         )
 

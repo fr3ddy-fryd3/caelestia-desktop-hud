@@ -148,6 +148,7 @@ if model:
     dc["model"] = model
 else:
     dc.setdefault("model", legacy.get("model", "birefnet-general"))
+dc.setdefault("pregenerate", True)
 
 gl = sub(hud_path, hud, "gitlab")
 if gitlab_host:
@@ -158,6 +159,13 @@ elif gitlab_detected:
 wg = sub(hud_path, hud, "widgets")
 for key in ("system", "updates"):
     wg.setdefault(key, True)
+
+px = sub(hud_path, hud, "parallax")
+for key, default in (("enabled", True), ("cursor", True), ("workspaces", True), ("strength", 1.0)):
+    px.setdefault(key, default)
+layers = sub(hud_path, px, "layers")
+for key, default in (("wallpaper", True), ("subject", True), ("clock", False), ("snow", True)):
+    layers.setdefault(key, default)
 
 if mode == "check":
     sys.exit(0)
@@ -243,7 +251,7 @@ backup_json() {
 
 info "Checking dependencies..."
 missing_req=()
-for cmd in python3 curl qs; do
+for cmd in python3 qs; do
     command -v "$cmd" >/dev/null 2>&1 || missing_req+=("$cmd")
 done
 if (( ${#missing_req[@]} > 0 )); then
@@ -412,6 +420,29 @@ if (( INSTALL_DEPTH == 1 )); then
     mkdir -p "$REMBG_HOME"
     REMBG_HOME="$REMBG_HOME" "$VENV_DIR/bin/python3" -c "import sys; from rembg import new_session; new_session(sys.argv[1])" "$AI_MODEL"
     ok "Model '$AI_MODEL' ready in $REMBG_HOME"
+
+    # LaMa inpainting model (~208 MB, Apache-2.0) for the parallax background plate.
+    # Without it depth_plate.py falls back to a simpler fill.
+    LAMA_MODEL="$VENV_DIR/models/lama_fp32.onnx"
+    if [[ ! -f "$LAMA_MODEL" ]]; then
+        info "Downloading the LaMa inpainting model for the parallax background..."
+        mkdir -p "$VENV_DIR/models"
+        if "$VENV_DIR/bin/python3" - "$LAMA_MODEL" <<'PYLAMA'
+import os, sys, urllib.request
+dest = sys.argv[1]
+tmp = dest + ".part"
+urllib.request.urlretrieve("https://huggingface.co/Carve/LaMa-ONNX/resolve/main/lama_fp32.onnx", tmp)
+if os.path.getsize(tmp) < 100_000_000:
+    os.remove(tmp)
+    sys.exit("download incomplete")
+os.replace(tmp, dest)
+PYLAMA
+        then
+            ok "LaMa model ready in $LAMA_MODEL"
+        else
+            warn "LaMa download failed: the parallax plate uses a simpler fill (re-run the installer to retry)."
+        fi
+    fi
 
     info "Installing systemd user service for on-demand wallpaper cutout generation..."
     mkdir -p "$SYSTEMD_USER_DIR"
